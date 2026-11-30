@@ -52,13 +52,13 @@ walkdir = "2"
 # Mostly localhost calls to llama-server; the GPU build installer also
 # downloads the official prebuilt llama.cpp archives from GitHub, which needs
 # TLS. No proxies, no mTLS.
-reqwest = { version = "0.12", default-features = false, features = ["json", "charset", "stream", "rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "charset", "stream", "rustls"] }
 # Timers for polling the server and for the request timeouts.
 tokio = { version = "1", features = ["time"] }
 # Stream utilities for model download progress tracking.
 futures-util = "0.3"
 # The chat agent loop: LangChain tools agent pointed at the local llama-server.
-langchain-rust = "7"
+langchain-rust = "8"
 # Evaluation harness
 async-trait = "0.1"
 anyhow = "1.0"
