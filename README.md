@@ -113,7 +113,7 @@ npm install
 The binaries are gitignored and built from a pinned llama.cpp checkout:
 
 ```bash
-git clone --depth 1 --branch v0.9.0 https://github.com/ggml-org/llama.cpp vendor/llama.cpp
+git clone --depth 1 --branch v1.1.0 https://github.com/ggml-org/llama.cpp vendor/llama.cpp
 npm run fetch-llama-server
 ```
 

@@ -63,7 +63,7 @@ const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 // Pinned llama.cpp nightly build tag. Bump deliberately and re-audit
 // the flag surface runtime/args.rs relies on each time.
 // Override locally with LLAMA_TAG (e.g. `LLAMA_TAG=b6000 npm run fetch-llama-server`).
-const PINNED_TAG = process.env.LLAMA_TAG ?? "v0.9.0";
+const PINNED_TAG = process.env.LLAMA_TAG ?? "v1.1.0";
 
 // Pinned prebuilt UI version from the ggml-org/llama-ui HF bucket. A
 // depth-1 clone makes `git rev-list --count HEAD` return 1, so CMake
