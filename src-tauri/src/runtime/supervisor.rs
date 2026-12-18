@@ -16,6 +16,7 @@ pub struct Supervisor {
     last_error: Option<String>,
     device_verified: Option<(PathBuf, String)>,
     fallback_notice: Option<String>,
+    launched_on_gpu: bool,
 }
 
 struct Running {
@@ -57,6 +58,7 @@ impl Supervisor {
             last_error: None,
             device_verified: None,
             fallback_notice: None,
+            launched_on_gpu: false,
         }
     }
 
@@ -111,6 +113,13 @@ impl Supervisor {
         }
     }
 
+    /// Whether the current or most recently launched server used GPU offload.
+    /// Unlike [`Self::running_profile`], this remains readable after a crashed
+    /// child has been cleared from `running`.
+    pub fn launched_on_gpu(&self) -> bool {
+        self.launched_on_gpu
+    }
+
     /// The profile the running server was started with, so the settings page
     /// can tell whether a change needs a restart.
     pub fn running_profile(&mut self) -> Option<&InferenceProfile> {
@@ -148,6 +157,7 @@ impl Supervisor {
         // A CPU-only run must never touch a GPU device, even if the binary
         // happens to be a GPU build.
         let device = profile.device;
+        let launched_on_gpu = device.gpu_layers() > 0;
         self.verify_device(request.server, &device)?;
 
         let local_port = port::pick_free_port()?;
@@ -204,6 +214,7 @@ impl Supervisor {
             token,
         };
 
+        self.launched_on_gpu = launched_on_gpu;
         self.running = Some(Running {
             child,
             serving: serving.clone(),
@@ -261,6 +272,20 @@ impl Supervisor {
     pub fn mark_failed(&mut self, message: String) {
         self.stop();
         self.last_error = Some(message);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Supervisor;
+
+    #[test]
+    fn check_alive_does_not_forget_whether_the_launch_used_gpu() {
+        let mut supervisor = Supervisor::new();
+        supervisor.launched_on_gpu = true;
+
+        assert!(!supervisor.check_alive());
+        assert!(supervisor.launched_on_gpu());
     }
 }
 

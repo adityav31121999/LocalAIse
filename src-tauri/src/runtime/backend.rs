@@ -336,7 +336,7 @@ pub fn resolve_server(dirs: &AppDirs, settings: &Settings) -> Option<PathBuf> {
 /// A GPU build would still work — the launcher pins `--device none` — but the
 /// CPU build is the one with the tuned per-microarchitecture dispatch
 /// variants, so a CPU-only run always picks from the CPU candidates.
-fn resolve_cpu_server(dirs: &AppDirs, settings: &Settings) -> Option<PathBuf> {
+pub fn resolve_cpu_server(dirs: &AppDirs, settings: &Settings) -> Option<PathBuf> {
     resolve_from(best_candidates_with(dirs, settings, false))
 }
 

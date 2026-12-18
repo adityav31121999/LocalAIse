@@ -7097,3 +7097,245 @@ body.chat-resizing {
   justify-content: flex-end;
 }
 
+/* ------------------------------------------------------------------ *
+ * Settings readability refinements
+ * ------------------------------------------------------------------ */
+
+.settings {
+  font-size: var(--text-base);
+}
+
+.settings__page-heading {
+  max-width: 72ch;
+  margin-bottom: var(--space-4);
+}
+
+.settings__page-title {
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+}
+
+.settings__page-subtitle {
+  margin-top: var(--space-1);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+.settings .field__label {
+  line-height: var(--leading-tight);
+}
+
+.settings .field__hint {
+  max-width: 80ch;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+.settings .field__hint.perf__error {
+  color: var(--accent-danger);
+}
+
+.settings .field__hint.perf__error--ok {
+  color: var(--accent-success);
+}
+
+.settings .field__label + .field__hint,
+.settings .field__subhead + .field__hint,
+.settings .field__hint + .field__hint {
+  margin-top: var(--space-1);
+}
+
+.settings .field__subhead {
+  margin-top: var(--space-4);
+  margin-bottom: var(--space-1);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+}
+
+.settings .perf__check {
+  min-height: var(--control-h-sm);
+  color: var(--text);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+}
+
+.settings .perf__check input {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+}
+
+.settings .perf__check + .perf__check {
+  margin-top: var(--space-1);
+}
+
+.settings .chip {
+  min-height: var(--control-h-sm);
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.settings .segmented {
+  width: 100%;
+}
+
+.settings .segmented__item {
+  flex: 1 1 160px;
+  height: auto;
+  min-height: var(--control-h-sm);
+  padding: var(--space-1) var(--space-3);
+  color: var(--text-secondary);
+  line-height: var(--leading-tight);
+  white-space: normal;
+}
+
+.settings .theme-option__palette,
+.settings .theme-option__best,
+.settings .density-option__text {
+  color: var(--text-secondary);
+  line-height: var(--leading-normal);
+}
+
+.settings .memory-calculator__rows {
+  font-size: var(--text-sm);
+}
+
+.settings .memory-calculator__row {
+  gap: var(--space-3);
+  padding-block: 1px;
+}
+
+.settings .memory-calculator__key,
+.settings .memory-table__key,
+.settings .caps__key {
+  color: var(--text-secondary);
+}
+
+.settings .memory-calculator__value,
+.settings .memory-table__value,
+.settings .caps__value {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.settings .caps__value.truncate {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.settings .model-config__column-title {
+  font-size: var(--text-md);
+}
+
+.settings .model-config__runtime-tabs {
+  overflow-x: auto;
+}
+
+.settings .model-config__runtime-tab {
+  white-space: nowrap;
+}
+
+.settings .model-file__name {
+  font-size: var(--text-base);
+  overflow-wrap: anywhere;
+}
+
+.settings .model-file__name.truncate,
+.settings .model-file__path.truncate,
+.settings .model-group__path.truncate {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.settings .model-file__path,
+.settings .model-group__path {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.settings .model-file__size,
+.settings .model-file__kv,
+.settings .model-group__size {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.settings .model-file__kv {
+  white-space: normal;
+}
+
+.settings .badge {
+  font-size: var(--text-xs);
+}
+
+.settings .validation__title {
+  font-size: var(--text-base);
+  line-height: var(--leading-tight);
+}
+
+.settings .validation__detail {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.settings .memory-details__toggle,
+.settings .memory-details > summary {
+  font-size: var(--text-sm);
+}
+
+.settings .memory-table {
+  font-size: var(--text-sm);
+}
+
+.settings .status-card__value,
+.settings .update-card__version,
+.settings .update-card__date,
+.settings .update-card__notes,
+.settings .error-card__message {
+  font-size: var(--text-sm);
+}
+
+.settings .update-card__notes,
+.settings .error-card__message {
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+}
+
+.settings__tabs {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.settings__tab {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+@media (max-width: 700px) {
+  .settings__inner {
+    padding: var(--space-4);
+  }
+
+  .settings .model-file__row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .settings .model-file__main,
+  .settings .model-file__side {
+    width: 100%;
+  }
+
+  .settings .model-file__side {
+    justify-content: space-between;
+  }
+}
+

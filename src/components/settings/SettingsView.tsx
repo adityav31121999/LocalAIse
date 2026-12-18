@@ -40,6 +40,7 @@ export function SettingsView() {
   const settingsTab = useNavStore((state) => state.settingsTab);
   const [tab, setTab] = useState<SettingsTab>(settingsTab);
   const showHome = useNavStore((state) => state.showHome);
+  const activeTab = TAB_META.find((item) => item.id === tab) ?? TAB_META[0];
 
   // Sync with navStore if it changes externally
   useEffect(() => {
@@ -62,12 +63,18 @@ export function SettingsView() {
       </header>
 
       <div className="settings__inner settings__inner--full">
+        <header className="settings__page-heading">
+          <h1 className="settings__page-title">{activeTab.title}</h1>
+          <p className="settings__page-subtitle">{activeTab.subtitle}</p>
+        </header>
+
         <div className="settings__tabs" role="tablist" aria-label="Settings sections">
           {TAB_META.map((item) => (
             <button
               key={item.id}
               type="button"
               role="tab"
+              id={`settings-tab-${item.id}`}
               className="settings__tab"
               aria-selected={tab === item.id}
               aria-controls={`settings-panel-${item.id}`}
@@ -78,7 +85,12 @@ export function SettingsView() {
           ))}
         </div>
 
-        <div id={`settings-panel-${tab}`} role="tabpanel" className="settings__panel settings__panel--full">
+        <div
+          id={`settings-panel-${tab}`}
+          role="tabpanel"
+          aria-labelledby={`settings-tab-${tab}`}
+          className="settings__panel settings__panel--full"
+        >
           {tab === "appearance" && <AppearanceSettings />}
           {tab === "model-runtime" && <ModelConfig />}
           {tab === "updates" && <UpdateSettings />}

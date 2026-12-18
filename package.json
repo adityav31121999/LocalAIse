@@ -32,7 +32,7 @@
   "dependencies": {
     "@google/genai": "^3.6.1",
     "@tailwindcss/vite": "^4.3.5",
-    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/api": "2.12.4",
     "@types/dompurify": "^3.0.5",
     "dompurify": "^3.5.0",
     "dotenv": "^18.0.10",
@@ -47,7 +47,7 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.13.0",
+    "@tauri-apps/cli": "2.12.4",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",

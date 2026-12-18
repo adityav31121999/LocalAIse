@@ -417,6 +417,14 @@ covered by the provided context.",
         state.supervisor().map(|mut s| s.check_alive()).unwrap_or(true)
     };
 
+    // Remember whether this launch uses a GPU before readiness checks can clear
+    // a crashed child from the supervisor.
+    let launched_on_gpu = state
+        .supervisor()
+        .ok()
+        .map(|supervisor| supervisor.launched_on_gpu())
+        .unwrap_or(false);
+
     let serving = match client::wait_until_ready_with_check(&serving, check_alive).await {
         Ok(()) => {
             log::info!("[chat] runtime ready on port {}", serving.port);
@@ -425,13 +433,7 @@ covered by the provided context.",
         Err(error) => {
             log::warn!("[chat] runtime failed ready check on port {}: {error}", serving.port);
             // Check if this was a GPU run. If so, attempt fallback to CPU once.
-            let is_gpu_run = state
-                .supervisor()
-                .ok()
-                .and_then(|mut sup| sup.running_profile().map(|p| p.device.gpu_layers() > 0))
-                .unwrap_or(false);
-
-            if is_gpu_run {
+            if launched_on_gpu {
                 log::info!("[chat] GPU run failed ready check; falling back to CPU backend...");
                 if let Ok(mut supervisor) = state.supervisor() {
                     supervisor.stop();
@@ -445,7 +447,7 @@ covered by the provided context.",
                 let mut cpu_profile = cpu_settings.performance.clone();
                 cpu_profile.device = crate::runtime::profile::ComputeDevice::Cpu;
 
-                let cpu_server = crate::runtime::backend::resolve_server(&state.dirs, &cpu_settings)
+                let cpu_server = crate::runtime::backend::resolve_cpu_server(&state.dirs, &cpu_settings)
                     .ok_or(AppError::msg("no CPU-capable llama-server found"))?;
 
                 let cpu_serving = {

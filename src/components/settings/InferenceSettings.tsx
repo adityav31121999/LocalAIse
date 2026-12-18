@@ -130,8 +130,8 @@ export function InferenceSettings() {
           </div>
         </div>
 
-        <h3 id="field-kv">KV cache type</h3>
-        <p className="field__hint">Quantized cache trades slight quality for memory savings.</p>
+        <h3 className="field__subhead" id="field-kv">KV cache type</h3>
+        <p className="field__hint">Quantized cache trades slight quality for memory savings. Compare memory costs below.</p>
         <div className="segmented" role="group" aria-labelledby="field-kv">
           {KV_OPTIONS.map((option) => {
             const cost = kvCost(option.value);
@@ -209,7 +209,7 @@ export function InferenceSettings() {
         <h2 className="field__label" id="field-budgets">
           Token budgets
         </h2>
-        <p className="field__hint">Per-role caps for prompt, response, and thinking tokens.</p>
+        <p className="field__hint">Limits for prompt, response, and thinking tokens; 0 disables a cap.</p>
         <div className="limits-table">
           <span className="limits-table__cell--row">All roles</span>
           <span className="limits-table__cell--head">Max prompt</span>
@@ -311,7 +311,7 @@ export function InferenceSettings() {
             }
           />
           <span>
-            Load Experts To CPU
+            Load experts to CPU
           </span>
         </label>
       </section>
