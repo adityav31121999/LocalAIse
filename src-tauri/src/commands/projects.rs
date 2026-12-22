@@ -9,7 +9,7 @@ use tauri_plugin_dialog::DialogExt;
 use crate::config::app_config::Registry;
 use crate::error::{AppError, AppResult};
 use crate::projects::chats::{self, ChatSession, ChatSummary};
-use crate::projects::layout::{ChatMode, ProjectPaths, ProjectTemplate};
+use crate::projects::layout::{ChatMode, ProjectInference, ProjectPaths, ProjectTemplate};
 use crate::projects::manager::{self, Context};
 use crate::projects::{Project, SourceFile};
 use crate::AppState;
@@ -246,6 +246,17 @@ pub fn set_project_diary(
 ) -> AppResult<Project> {
     let mut registry = state.registry()?;
     manager::set_diary(&mut registry, &state.dirs, &project_id, enabled)
+}
+
+/// Chooses the project's inference backend: local, API, or local-only.
+#[tauri::command]
+pub fn set_project_inference(
+    state: State<'_, AppState>,
+    project_id: String,
+    inference: ProjectInference,
+) -> AppResult<Project> {
+    let mut registry = state.registry()?;
+    manager::set_inference(&mut registry, &state.dirs, &project_id, inference)
 }
 
 /// Creates a user folder inside the project and records it in `project.json`.

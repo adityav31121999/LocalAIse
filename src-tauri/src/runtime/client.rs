@@ -25,6 +25,65 @@ pub struct ChatMessage {
     pub content: String,
 }
 
+/// Where one chat request goes and how it authenticates.
+///
+/// The local llama-server and a remote OpenAI-compatible provider speak the
+/// same chat-completions dialect, so the SSE parsing and the turn bookkeeping
+/// are shared. Only the URL, the credential and a handful of llama.cpp-only
+/// request fields differ, and they are decided here.
+#[derive(Debug, Clone)]
+pub struct Endpoint {
+    /// Origin plus any API prefix, without a trailing slash, e.g.
+    /// `http://127.0.0.1:8080` or `https://api.openai.com/v1`.
+    pub base_url: String,
+    /// The per-session llama-server token, or the provider's API key.
+    pub api_key: String,
+    /// True for a remote provider; false for the supervised local server.
+    pub remote: bool,
+    /// Remote reasoning models (OpenAI o-series and friends) may reject
+    /// `max_tokens` and only accept `max_completion_tokens`.
+    pub use_max_completion_tokens: bool,
+}
+
+impl Endpoint {
+    pub fn local(serving: &Serving) -> Self {
+        Self {
+            base_url: format!("http://127.0.0.1:{}", serving.port),
+            api_key: serving.token.clone(),
+            remote: false,
+            use_max_completion_tokens: false,
+        }
+    }
+
+    pub fn remote(base_url: &str, api_key: &str, use_max_completion_tokens: bool) -> Self {
+        Self {
+            base_url: base_url.trim_end_matches('/').to_string(),
+            api_key: api_key.to_string(),
+            remote: true,
+            use_max_completion_tokens,
+        }
+    }
+
+    /// The chat-completions URL, tolerating a base that already ends in `/v1`.
+    fn chat_url(&self) -> String {
+        if self.base_url.ends_with("/v1") {
+            format!("{}/chat/completions", self.base_url)
+        } else {
+            format!("{}/v1/chat/completions", self.base_url)
+        }
+    }
+
+    /// Splits a token cap into the two spellings providers use.
+    fn max_tokens_fields(&self, limit: Option<u32>) -> (Option<u32>, Option<u32>) {
+        if self.remote && self.use_max_completion_tokens {
+            (None, limit)
+        } else {
+            (limit, None)
+        }
+    }
+}
+
+
 pub fn message(role: &'static str, content: impl Into<String>) -> ChatMessage {
     ChatMessage {
         role,
@@ -83,6 +142,9 @@ struct ChatRequest<'a> {
     /// Maximum tokens the model may generate in this turn.
     #[serde(skip_serializing_if = "Option::is_none")]
     max_tokens: Option<u32>,
+    /// The same cap in the spelling some remote providers require.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_completion_tokens: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -120,6 +182,20 @@ fn client(timeout: Duration) -> AppResult<reqwest::Client> {
         .no_proxy()
         .build()
         .map_err(|error| AppError::msg(format!("could not prepare the local request: {error}")))
+}
+
+/// An HTTP client for one endpoint: local inference bypasses proxies, a
+/// remote provider uses the system proxy like any other web request.
+fn client_for(endpoint: &Endpoint, timeout: Duration) -> AppResult<reqwest::Client> {
+    let builder = reqwest::Client::builder().timeout(timeout);
+    let builder = if endpoint.remote {
+        builder
+    } else {
+        builder.no_proxy()
+    };
+    builder
+        .build()
+        .map_err(|error| AppError::msg(format!("could not prepare the request: {error}")))
 }
 
 fn endpoint(serving: &Serving, path: &str) -> String {
@@ -211,7 +287,18 @@ pub async fn complete(
     messages: &[ChatMessage],
     sampling: SamplingParams,
 ) -> AppResult<String> {
-    let http = client(RESPONSE_TIMEOUT)?;
+    complete_at(&Endpoint::local(serving), model, messages, sampling).await
+}
+
+/// [`complete`] against any endpoint, local or remote.
+pub async fn complete_at(
+    endpoint: &Endpoint,
+    model: &str,
+    messages: &[ChatMessage],
+    sampling: SamplingParams,
+) -> AppResult<String> {
+    let http = client_for(endpoint, RESPONSE_TIMEOUT)?;
+    let (max_tokens, max_completion_tokens) = endpoint.max_tokens_fields(sampling.max_tokens);
 
     let request = ChatRequest {
         model,
@@ -219,20 +306,26 @@ pub async fn complete(
         stream: false,
         temperature: sampling.temperature,
         top_p: sampling.top_p,
-        top_k: sampling.top_k,
+        // llama.cpp-only knobs are omitted for a remote provider.
+        top_k: if endpoint.remote { None } else { sampling.top_k },
         cache_prompt: None,
         stream_options: StreamOptions { include_usage: false },
-        max_tokens: sampling.max_tokens,
+        max_tokens,
+        max_completion_tokens,
         reasoning_effort: sampling.reasoning_effort.as_deref(),
-        chat_template_kwargs: sampling.chat_template_kwargs.as_ref(),
+        chat_template_kwargs: if endpoint.remote {
+            None
+        } else {
+            sampling.chat_template_kwargs.as_ref()
+        },
     };
 
-    let post_url = endpoint(serving, "/v1/chat/completions");
+    let post_url = endpoint.chat_url();
     log::info!("[client] complete: sending request to {} (model={})", post_url, model);
 
     let response = http
         .post(&post_url)
-        .bearer_auth(&serving.token)
+        .bearer_auth(&endpoint.api_key)
         .json(&request)
         .send()
         .await
@@ -275,7 +368,18 @@ pub async fn complete_with_usage(
     messages: &[ChatMessage],
     sampling: SamplingParams,
 ) -> AppResult<(String, Usage)> {
-    let http = client(RESPONSE_TIMEOUT)?;
+    complete_with_usage_at(&Endpoint::local(serving), model, messages, sampling).await
+}
+
+/// [`complete_with_usage`] against any endpoint, local or remote.
+pub async fn complete_with_usage_at(
+    endpoint: &Endpoint,
+    model: &str,
+    messages: &[ChatMessage],
+    sampling: SamplingParams,
+) -> AppResult<(String, Usage)> {
+    let http = client_for(endpoint, RESPONSE_TIMEOUT)?;
+    let (max_tokens, max_completion_tokens) = endpoint.max_tokens_fields(sampling.max_tokens);
 
     let request = ChatRequest {
         model,
@@ -283,20 +387,25 @@ pub async fn complete_with_usage(
         stream: false,
         temperature: sampling.temperature,
         top_p: sampling.top_p,
-        top_k: sampling.top_k,
+        top_k: if endpoint.remote { None } else { sampling.top_k },
         cache_prompt: None,
         stream_options: StreamOptions { include_usage: true },
-        max_tokens: sampling.max_tokens,
+        max_tokens,
+        max_completion_tokens,
         reasoning_effort: sampling.reasoning_effort.as_deref(),
-        chat_template_kwargs: sampling.chat_template_kwargs.as_ref(),
+        chat_template_kwargs: if endpoint.remote {
+            None
+        } else {
+            sampling.chat_template_kwargs.as_ref()
+        },
     };
 
-    let post_url = endpoint(serving, "/v1/chat/completions");
+    let post_url = endpoint.chat_url();
     log::info!("[client] complete: sending request to {} (model={})", post_url, model);
 
     let response = http
         .post(&post_url)
-        .bearer_auth(&serving.token)
+        .bearer_auth(&endpoint.api_key)
         .json(&request)
         .send()
         .await
@@ -496,10 +605,38 @@ pub async fn complete_stream(
     sampling: SamplingParams,
     allow_empty: bool,
     should_stop: impl Fn() -> bool,
+    on_delta: impl FnMut(&str),
+    on_reasoning: impl FnMut(&str),
+) -> AppResult<StreamedCompletion> {
+    complete_stream_at(
+        &Endpoint::local(serving),
+        model,
+        messages,
+        reuse_cache,
+        sampling,
+        allow_empty,
+        should_stop,
+        on_delta,
+        on_reasoning,
+    )
+    .await
+}
+
+/// [`complete_stream`] against any endpoint, local or remote.
+#[allow(clippy::too_many_arguments)]
+pub async fn complete_stream_at(
+    endpoint: &Endpoint,
+    model: &str,
+    messages: &[ChatMessage],
+    reuse_cache: bool,
+    sampling: SamplingParams,
+    allow_empty: bool,
+    should_stop: impl Fn() -> bool,
     mut on_delta: impl FnMut(&str),
     mut on_reasoning: impl FnMut(&str),
 ) -> AppResult<StreamedCompletion> {
-    let http = client(RESPONSE_TIMEOUT)?;
+    let http = client_for(endpoint, RESPONSE_TIMEOUT)?;
+    let (max_tokens, max_completion_tokens) = endpoint.max_tokens_fields(sampling.max_tokens);
 
     let request = ChatRequest {
         model,
@@ -507,20 +644,29 @@ pub async fn complete_stream(
         stream: true,
         temperature: sampling.temperature,
         top_p: sampling.top_p,
-        top_k: sampling.top_k,
-        cache_prompt: if reuse_cache { None } else { Some(false) },
+        top_k: if endpoint.remote { None } else { sampling.top_k },
+        cache_prompt: if endpoint.remote || reuse_cache {
+            None
+        } else {
+            Some(false)
+        },
         stream_options: StreamOptions { include_usage: true },
-        max_tokens: sampling.max_tokens,
+        max_tokens,
+        max_completion_tokens,
         reasoning_effort: sampling.reasoning_effort.as_deref(),
-        chat_template_kwargs: sampling.chat_template_kwargs.as_ref(),
+        chat_template_kwargs: if endpoint.remote {
+            None
+        } else {
+            sampling.chat_template_kwargs.as_ref()
+        },
     };
 
-    let post_url = endpoint(serving, "/v1/chat/completions");
+    let post_url = endpoint.chat_url();
     log::info!("[client] complete_stream: sending request to {} (model={}, reuse_cache={})", post_url, model, reuse_cache);
 
     let response = http
         .post(&post_url)
-        .bearer_auth(&serving.token)
+        .bearer_auth(&endpoint.api_key)
         .json(&request)
         .send()
         .await
@@ -633,6 +779,9 @@ struct ToolChatRequest<'a> {
     /// Maximum tokens the model may generate in this turn.
     #[serde(skip_serializing_if = "Option::is_none")]
     max_tokens: Option<u32>,
+    /// The same cap in the spelling some remote providers require.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_completion_tokens: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -650,10 +799,36 @@ pub async fn complete_stream_with_tools(
     tools: &serde_json::Value,
     sampling: SamplingParams,
     should_stop: impl Fn() -> bool,
+    on_delta: impl FnMut(&str),
+    on_reasoning: impl FnMut(&str),
+) -> AppResult<StreamedToolCompletion> {
+    complete_stream_with_tools_at(
+        &Endpoint::local(serving),
+        model,
+        messages,
+        tools,
+        sampling,
+        should_stop,
+        on_delta,
+        on_reasoning,
+    )
+    .await
+}
+
+/// [`complete_stream_with_tools`] against any endpoint, local or remote.
+#[allow(clippy::too_many_arguments)]
+pub async fn complete_stream_with_tools_at(
+    endpoint: &Endpoint,
+    model: &str,
+    messages: &[serde_json::Value],
+    tools: &serde_json::Value,
+    sampling: SamplingParams,
+    should_stop: impl Fn() -> bool,
     mut on_delta: impl FnMut(&str),
     mut on_reasoning: impl FnMut(&str),
 ) -> AppResult<StreamedToolCompletion> {
-    let http = client(RESPONSE_TIMEOUT)?;
+    let http = client_for(endpoint, RESPONSE_TIMEOUT)?;
+    let (max_tokens, max_completion_tokens) = endpoint.max_tokens_fields(sampling.max_tokens);
 
     let request = ToolChatRequest {
         model,
@@ -662,19 +837,24 @@ pub async fn complete_stream_with_tools(
         stream: true,
         temperature: sampling.temperature,
         top_p: sampling.top_p,
-        top_k: sampling.top_k,
+        top_k: if endpoint.remote { None } else { sampling.top_k },
         stream_options: StreamOptions { include_usage: true },
-        max_tokens: sampling.max_tokens,
+        max_tokens,
+        max_completion_tokens,
         reasoning_effort: sampling.reasoning_effort.as_deref(),
-        chat_template_kwargs: sampling.chat_template_kwargs.as_ref(),
+        chat_template_kwargs: if endpoint.remote {
+            None
+        } else {
+            sampling.chat_template_kwargs.as_ref()
+        },
     };
 
-    let post_url = endpoint(serving, "/v1/chat/completions");
+    let post_url = endpoint.chat_url();
     log::info!("[client] complete: sending request to {} (model={})", post_url, model);
 
     let response = http
         .post(&post_url)
-        .bearer_auth(&serving.token)
+        .bearer_auth(&endpoint.api_key)
         .json(&request)
         .send()
         .await
@@ -797,4 +977,37 @@ pub async fn complete_stream_with_tools(
         usage,
         timings,
     })
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::*;
+
+    #[test]
+    fn chat_url_tolerates_a_v1_suffix() {
+        assert_eq!(
+            Endpoint::remote("https://api.openai.com/v1", "k", false).chat_url(),
+            "https://api.openai.com/v1/chat/completions"
+        );
+        assert_eq!(
+            Endpoint::remote("https://openrouter.ai/api/v1/", "k", false).chat_url(),
+            "https://openrouter.ai/api/v1/chat/completions"
+        );
+        assert_eq!(
+            Endpoint::remote("http://192.168.1.5:8080", "k", true).chat_url(),
+            "http://192.168.1.5:8080/v1/chat/completions"
+        );
+    }
+
+    #[test]
+    fn max_tokens_spelling_follows_the_provider() {
+        let local = Endpoint::local(&Serving {
+            port: 1234,
+            token: "t".into(),
+        });
+        assert_eq!(local.max_tokens_fields(Some(10)), (Some(10), None));
+
+        let remote = Endpoint::remote("https://api.example.com", "k", true);
+        assert_eq!(remote.max_tokens_fields(Some(10)), (None, Some(10)));
+    }
 }

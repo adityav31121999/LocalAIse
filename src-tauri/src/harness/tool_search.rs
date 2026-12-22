@@ -145,7 +145,7 @@ mod tests {
             personal_space: Path::new("."),
             internet_enabled: false,
             should_stop: &|| false,
-            serving: None,
+            endpoint: None,
             model_label: None,
             sampling: None,
             depth: 0,

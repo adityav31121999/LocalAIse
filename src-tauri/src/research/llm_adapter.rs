@@ -1,18 +1,17 @@
 use crate::research::llm::{LlmClient, LlmMessage, LlmParams, LlmResponse};
 use crate::research::error::{ResearchError, ResearchResult};
-use crate::runtime::client::{self, SamplingParams as RuntimeSamplingParams};
-use crate::runtime::Serving;
+use crate::runtime::client::{self, Endpoint, SamplingParams as RuntimeSamplingParams};
 use async_trait::async_trait;
 
 /// Adapter that implements `LlmClient` using the existing runtime client.
 pub struct RuntimeLlmClient {
-    serving: Serving,
+    endpoint: Endpoint,
     model_label: String,
 }
 
 impl RuntimeLlmClient {
-    pub fn new(serving: Serving, model_label: String) -> Self {
-        Self { serving, model_label }
+    pub fn new(endpoint: Endpoint, model_label: String) -> Self {
+        Self { endpoint, model_label }
     }
 }
 
@@ -44,7 +43,7 @@ impl LlmClient for RuntimeLlmClient {
         };
 
         // Use complete_with_usage to get token counts
-        let (content, usage) = client::complete_with_usage(&self.serving, &self.model_label, &runtime_messages, runtime_params).await
+        let (content, usage) = client::complete_with_usage_at(&self.endpoint, &self.model_label, &runtime_messages, runtime_params).await
             .map_err(|e| ResearchError::Llm(e.to_string()))?;
 
         Ok(LlmResponse {

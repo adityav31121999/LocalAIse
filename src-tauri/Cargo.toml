@@ -81,6 +81,9 @@ pdf-extract = "0.12"
 base64 = "0.22"
 rusqlite = { version = "0.32", features = ["bundled"] }
 sqlite-vec = "0.1"
+# API keys and mail passwords live in the OS credential store, never in
+# state.json or a project folder.
+keyring = { version = "3", features = ["windows-native", "sync-secret-service", "crypto-rust"] }
 chromiumoxide = { version = "0.7", features = ["tokio-runtime"] }
 url = "2"
 scraper = "0.20"

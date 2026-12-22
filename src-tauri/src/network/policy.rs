@@ -143,3 +143,75 @@ pub async fn check_external_resolved(url: &str, internet_enabled: bool) -> AppRe
     }
     Ok(())
 }
+
+/// The stricter rules for a model endpoint.
+///
+/// Unlike a research fetch, an inference endpoint may be the local
+/// llama-server (`127.0.0.1`) and, when the user explicitly allows it, a
+/// machine on the LAN. Link-local and metadata addresses are never allowed:
+/// they are how a misconfigured base URL would reach cloud metadata.
+pub fn check_inference_endpoint(url: &str, allow_private_ip: bool) -> AppResult<Url> {
+    let u = Url::parse(url).map_err(|_| AppError::msg("Invalid provider URL."))?;
+    if !matches!(u.scheme(), "http" | "https") {
+        return Err(AppError::msg("Only http:// and https:// provider URLs are supported."));
+    }
+    if !u.username().is_empty() || u.password().is_some() {
+        return Err(AppError::msg("Provider URLs with embedded credentials are not allowed."));
+    }
+    let blocked = |h: &str| AppError::msg(format!("Requests to {h} are not allowed."));
+    match u.host() {
+        None => return Err(AppError::msg("Cannot parse host from provider URL.")),
+        Some(Host::Domain(d)) => {
+            let d = d.to_ascii_lowercase();
+            let is_local_name = d == "localhost" || d.ends_with(".localhost");
+            let looks_private = d.ends_with(".local") || d.ends_with(".internal");
+            if looks_private && !allow_private_ip && !is_local_name {
+                return Err(blocked(&d));
+            }
+        }
+        Some(Host::Ipv4(ip)) => {
+            if ip.is_loopback() {
+                // A local OpenAI-compatible server (LM Studio, llama-server).
+            } else if blocked_v4(ip) && !(allow_private_ip && ip.is_private()) {
+                return Err(blocked(&ip.to_string()));
+            }
+        }
+        Some(Host::Ipv6(ip)) => {
+            if ip.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()) || ip.is_loopback() {
+                // Same allowance for the IPv6 spelling of localhost.
+            } else if blocked_v6(ip) && !(allow_private_ip && is_private_v6(ip)) {
+                return Err(blocked(&ip.to_string()));
+            }
+        }
+    }
+    Ok(u)
+}
+
+fn is_private_v6(ip: Ipv6Addr) -> bool {
+    (ip.segments()[0] & 0xfe00) == 0xfc00 // unique local fc00::/7
+}
+
+#[cfg(test)]
+mod inference_tests {
+    use super::*;
+
+    #[test]
+    fn local_and_public_inference_endpoints_are_allowed() {
+        assert!(check_inference_endpoint("http://127.0.0.1:8080", false).is_ok());
+        assert!(check_inference_endpoint("http://localhost:8080/v1", false).is_ok());
+        assert!(check_inference_endpoint("https://api.openai.com/v1", false).is_ok());
+    }
+
+    #[test]
+    fn metadata_and_lan_addresses_need_the_explicit_flag() {
+        assert!(check_inference_endpoint("http://169.254.169.254", true).is_err());
+        assert!(check_inference_endpoint("http://192.168.1.10:8080", false).is_err());
+        assert!(check_inference_endpoint("http://192.168.1.10:8080", true).is_ok());
+    }
+
+    #[test]
+    fn credentials_in_the_url_are_refused() {
+        assert!(check_inference_endpoint("https://user:pass@api.example.com", false).is_err());
+        assert!(check_inference_endpoint("file:///etc/passwd", false).is_err());
+    }
+}

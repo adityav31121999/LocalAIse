@@ -1,7 +1,6 @@
 use crate::error::AppResult;
 use crate::retrieval::search::tokenize;
-use crate::runtime::client::{self, SamplingParams, Usage};
-use crate::runtime::Serving;
+use crate::runtime::client::{self, Endpoint, SamplingParams, Usage};
 use super::prompts::{self, Task};
 
 /// Fraction of the context window reserved for the input text of a single map
@@ -134,7 +133,7 @@ pub fn chunk_text_structurally(full_text: &str, char_limit: usize) -> Vec<String
 /// Recursive reduction step: if combined intermediate notes exceed 60% of context,
 /// synthesizes in groups of sections first before the final reduce.
 pub async fn recursive_reduce(
-    serving: &Serving,
+    endpoint: &Endpoint,
     model_label: &str,
     notes: &[String],
     target_words: u32,
@@ -152,7 +151,7 @@ pub async fn recursive_reduce(
         for (idx, group) in notes.chunks(5).enumerate() {
             let group_notes = group.to_vec();
             let sub_res = Box::pin(recursive_reduce(
-                serving,
+                endpoint,
                 model_label,
                 &group_notes,
                 target_words,
@@ -163,7 +162,7 @@ pub async fn recursive_reduce(
             group_summaries.push(format!("[Group {}]\n{}", idx + 1, sub_res.trim()));
         }
         return Box::pin(recursive_reduce(
-            serving,
+            endpoint,
             model_label,
             &group_summaries,
             target_words,
@@ -188,7 +187,7 @@ pub async fn recursive_reduce(
         ..Default::default()
     };
     let (summary, reduce_usage) =
-        client::complete_with_usage(serving, model_label, &reduce_messages, reduce_sampling).await?;
+        client::complete_with_usage_at(endpoint, model_label, &reduce_messages, reduce_sampling).await?;
     total_usage.add(reduce_usage);
     Ok(clean_contract_violations(&summary))
 }
@@ -204,7 +203,7 @@ pub async fn recursive_reduce(
 /// Returns the summary text together with accumulated token usage across all
 /// internal model calls (map chunks + reduce step).
 pub async fn map_reduce_summarize(
-    serving: &Serving,
+    endpoint: &Endpoint,
     model_label: &str,
     context_tokens: u32,
     full_text: &str,
@@ -259,7 +258,7 @@ pub async fn map_reduce_summarize(
             ..Default::default()
         };
         let (summary, usage) =
-            client::complete_with_usage(serving, model_label, &messages, sampling).await?;
+            client::complete_with_usage_at(endpoint, model_label, &messages, sampling).await?;
         return Ok((clean_contract_violations(&summary), usage));
     }
 
@@ -302,7 +301,7 @@ pub async fn map_reduce_summarize(
             ..Default::default()
         };
 
-        match client::complete_with_usage(serving, model_label, &messages, map_sampling).await {
+        match client::complete_with_usage_at(endpoint, model_label, &messages, map_sampling).await {
             Ok((summary, usage)) => {
                 total_usage.add(usage);
                 let cleaned = clean_contract_violations(&summary);
@@ -349,14 +348,14 @@ pub async fn map_reduce_summarize(
             ..Default::default()
         };
         let (summary, usage) =
-            client::complete_with_usage(serving, model_label, &messages, fallback_sampling).await?;
+            client::complete_with_usage_at(endpoint, model_label, &messages, fallback_sampling).await?;
         return Ok((clean_contract_violations(&summary), usage));
     }
 
     // Reduce step: combine all section notes, running recursively if notes exceed 60% context.
     let max_reduce_input_chars = (effective_context as f64 * 0.60 * chars_per_token) as usize;
     let summary = recursive_reduce(
-        serving,
+        endpoint,
         model_label,
         &intermediate_summaries,
         target_words,

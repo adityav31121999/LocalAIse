@@ -11,6 +11,7 @@ import type {
   ChatSession,
   ChatSummary,
   Project,
+  ProjectInference,
   ProjectTemplate,
   SourceFile,
 } from "../types";
@@ -48,6 +49,19 @@ export async function setProjectInternet(projectId: string, enabled: boolean): P
   const project = MOCK_PROJECTS.find((item) => item.id === projectId);
   if (!project) throw new Error(`Unknown project: ${projectId}`);
   project.internetEnabled = enabled;
+  return { ...project };
+}
+
+/** Chooses the project's inference backend (local, API, or local-only). */
+export async function setProjectInference(
+  projectId: string,
+  inference: ProjectInference,
+): Promise<Project> {
+  if (isTauri) return invoke<Project>("set_project_inference", { projectId, inference });
+  await delay(90);
+  const project = MOCK_PROJECTS.find((item) => item.id === projectId);
+  if (!project) throw new Error(`Unknown project: ${projectId}`);
+  project.inference = inference;
   return { ...project };
 }
 

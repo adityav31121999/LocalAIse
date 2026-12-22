@@ -5,8 +5,7 @@ use std::path::Path;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use crate::runtime::client::SamplingParams;
-use crate::runtime::Serving;
+use crate::runtime::client::{Endpoint, SamplingParams};
 use crate::sandbox::confirm::ActionKind;
 use crate::tools::ToolResult;
 
@@ -27,7 +26,7 @@ pub struct ToolContext<'a> {
     pub personal_space: &'a Path,
     pub internet_enabled: bool,
     pub should_stop: &'a (dyn Fn() -> bool + Send + Sync),
-    pub serving: Option<&'a Serving>,
+    pub endpoint: Option<&'a Endpoint>,
     pub model_label: Option<&'a str>,
     pub sampling: Option<SamplingParams>,
     pub depth: u32,

@@ -50,7 +50,7 @@ impl ToolDefinition for DelegateTaskTool {
             );
         }
 
-        let Some(serving) = ctx.serving else {
+        let Some(endpoint) = ctx.endpoint else {
             return ToolResult::err(
                 "delegate_task",
                 "Subagent execution is unavailable in this context (no active model runtime).",
@@ -69,7 +69,7 @@ impl ToolDefinition for DelegateTaskTool {
         );
 
         let fut = Box::pin(agent_chat::run_with_depth(
-            serving,
+            endpoint,
             model_label,
             system,
             Vec::new(),

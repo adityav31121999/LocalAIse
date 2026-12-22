@@ -6,6 +6,7 @@ pub mod gpu_build;
 pub mod guard;
 pub mod port;
 pub mod profile;
+pub mod secrets;
 pub mod supervisor;
 pub mod token;
 

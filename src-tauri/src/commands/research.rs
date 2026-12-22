@@ -8,7 +8,9 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::activity::log as activity;
 use crate::agent::mapreduce::map_reduce_summarize;
+use crate::config::app_config::{ProjectRecord, Settings};
 use crate::error::{AppError, AppResult};
+use crate::harness::provider::InferenceTarget;
 use crate::ingest::parsers::parse_file;
 use crate::models::registry as models;
 use crate::projects::layout::{ProjectPaths, SUMMARY_DIR};
@@ -16,6 +18,33 @@ use crate::runtime::client::{self, SamplingParams};
 use crate::runtime::profile::InferenceProfile;
 use crate::research::llm_adapter::RuntimeLlmClient;
 use crate::AppState;
+
+/// Resolves this project's backend, waits for a local server, and returns the
+/// model label to send. One helper keeps chat, analysis and research on the
+/// same local-vs-API decision, so no command can bypass `localOnly`.
+async fn resolve_target(
+    state: &AppState,
+    settings: &Settings,
+    record: &ProjectRecord,
+) -> AppResult<(InferenceTarget, String)> {
+    let target = crate::commands::runtime::resolve_inference(state, settings, record, None)?;
+    if let Err(error) = target.wait_ready().await {
+        if let Ok(mut supervisor) = state.supervisor() {
+            supervisor.mark_failed(error.to_string());
+        }
+        return Err(error);
+    }
+    let local_label = match &target {
+        InferenceTarget::Local(_) => {
+            let model =
+                models::selected(&state.dirs, settings).ok_or(AppError::NoModelSelected)?;
+            models::label(&model)
+        }
+        InferenceTarget::Remote(_) => String::new(),
+    };
+    let label = target.model_label(&local_label);
+    Ok((target, label))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,24 +128,14 @@ pub async fn analyze_document(
         log::info!("[analyze_document] finished extracting PDF text ({} chars)", doc_text.len());
     }
 
-    let model = models::selected(&state.dirs, &settings).ok_or(AppError::NoModelSelected)?;
-
-    let serving = crate::commands::runtime::ensure(&state, &settings, None)?;
-
-    if let Err(error) = client::wait_until_ready(&serving).await {
-        if let Ok(mut supervisor) = state.supervisor() {
-            supervisor.mark_failed(error.to_string());
-        }
-        return Err(error);
-    }
-
-    let model_label = models::label(&model);
+    let (target, model_label) = resolve_target(&state, &settings, &record).await?;
+    let endpoint = target.endpoint();
 
     let result_content = match request.action.as_str() {
         "summarize" => {
             let profile = settings.performance;
             let (summary, _usage) = crate::agent::mapreduce::map_reduce_summarize(
-                &serving,
+                &endpoint,
                 &model_label,
                 profile.context_tokens,
                 &doc_text,
@@ -134,7 +153,7 @@ pub async fn analyze_document(
                 temperature: task.temperature(),
                 ..Default::default()
             };
-            let output = client::complete(&serving, &model_label, &messages, sampling).await?;
+            let output = client::complete_at(&endpoint, &model_label, &messages, sampling).await?;
             crate::agent::mapreduce::clean_contract_violations(&output)
         }
         "flag_inconsistencies" => {
@@ -147,7 +166,7 @@ pub async fn analyze_document(
                 temperature: task.temperature(),
                 ..Default::default()
             };
-            let output = client::complete(&serving, &model_label, &messages, sampling).await?;
+            let output = client::complete_at(&endpoint, &model_label, &messages, sampling).await?;
             crate::agent::mapreduce::clean_contract_violations(&output)
         }
         "compare" => {
@@ -171,7 +190,7 @@ pub async fn analyze_document(
                 temperature: task.temperature(),
                 ..Default::default()
             };
-            let output = client::complete(&serving, &model_label, &messages, sampling).await?;
+            let output = client::complete_at(&endpoint, &model_label, &messages, sampling).await?;
             crate::agent::mapreduce::clean_contract_violations(&output)
         }
         other => return Err(AppError::msg(format!("Unknown document analysis action: {other}"))),
@@ -252,18 +271,8 @@ pub async fn summarize_document(
         let _ = app.emit("summarize:extraction_done", ());
     }
 
-    let model = models::selected(&state.dirs, &settings).ok_or(AppError::NoModelSelected)?;
-
-    let serving = crate::commands::runtime::ensure(&state, &settings, None)?;
-
-    if let Err(error) = client::wait_until_ready(&serving).await {
-        if let Ok(mut supervisor) = state.supervisor() {
-            supervisor.mark_failed(error.to_string());
-        }
-        return Err(error);
-    }
-
-    let model_label = models::label(&model);
+    let (target, model_label) = resolve_target(&state, &settings, &record).await?;
+    let endpoint = target.endpoint();
 
     // Always use map-reduce: chunk the document, summarize each chunk,
     // then synthesize. Works for any document length without context window
@@ -273,7 +282,7 @@ pub async fn summarize_document(
         doc_text.len()
     );
     let (summary, usage) = map_reduce_summarize(
-        &serving,
+        &endpoint,
         &model_label,
         request.profile.context_tokens,
         &doc_text,
@@ -372,22 +381,12 @@ pub async fn execute_research_plan(
     };
 
     let root = PathBuf::from(&record.path);
-    let model = models::selected(&state.dirs, &settings).ok_or(AppError::NoModelSelected)?;
-
-    let serving = crate::commands::runtime::ensure(&state, &settings, None)?;
-
-    if let Err(error) = client::wait_until_ready(&serving).await {
-        if let Ok(mut supervisor) = state.supervisor() {
-            supervisor.mark_failed(error.to_string());
-        }
-        return Err(error);
-    }
-
-    let model_label = models::label(&model);
+    let (target, model_label) = resolve_target(&state, &settings, &record).await?;
+    let endpoint = target.endpoint();
 
     crate::agent::r#loop::execute_research(
         &root,
-        &serving,
+        &endpoint,
         &model_label,
         &mut plan,
         record.internet_enabled,
@@ -429,18 +428,10 @@ pub async fn run_deep_research(
         return Err("A deep-research run is already active for this project".to_string());
     }
 
-    let model = models::selected(&state.dirs, &settings).ok_or("No model selected".to_string())?;
-    let model_label = models::label(&model);
-
-    let serving = crate::commands::runtime::ensure(&state, &settings, None)
+    let (target, model_label) = resolve_target(&state, &settings, &record)
+        .await
         .map_err(|e| e.to_string())?;
-
-    if let Err(error) = client::wait_until_ready(&serving).await {
-        if let Ok(mut supervisor) = state.supervisor() {
-            supervisor.mark_failed(error.to_string());
-        }
-        return Err(error.to_string());
-    }
+    let endpoint = target.endpoint();
 
     let req = ResearchRequest {
         question,
@@ -455,7 +446,7 @@ pub async fn run_deep_research(
         record.internet_enabled,
     );
 
-    let llm = RuntimeLlmClient::new(serving, model_label);
+    let llm = RuntimeLlmClient::new(endpoint, model_label);
 
     let (tx, mut rx) = mpsc::channel::<crate::research::ResearchEvent>(64);
     let tx_err = tx.clone();
@@ -513,20 +504,12 @@ pub async fn plan_deep_research(
         (record, registry.settings.clone())
     };
 
-    let model = models::selected(&state.dirs, &settings).ok_or("No model selected".to_string())?;
-    let model_label = models::label(&model);
-
-    let serving = crate::commands::runtime::ensure(&state, &settings, None)
+    let (target, model_label) = resolve_target(&state, &settings, &record)
+        .await
         .map_err(|e| e.to_string())?;
+    let endpoint = target.endpoint();
 
-    if let Err(error) = client::wait_until_ready(&serving).await {
-        if let Ok(mut supervisor) = state.supervisor() {
-            supervisor.mark_failed(error.to_string());
-        }
-        return Err(error.to_string());
-    }
-
-    let llm = RuntimeLlmClient::new(serving, model_label);
+    let llm = RuntimeLlmClient::new(endpoint, model_label);
     let allow_internet = matches!(mode, ResearchMode::Online) && record.internet_enabled;
     let (plan_record, _steps) = crate::research::roles::plan_research(&llm, &question, allow_internet).await;
     Ok(plan_record)

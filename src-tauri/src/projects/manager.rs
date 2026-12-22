@@ -9,7 +9,8 @@ use crate::config::app_config::{ProjectRecord, Registry};
 use crate::config::paths::AppDirs;
 use crate::error::{AppError, AppResult};
 use crate::projects::layout::{
-    ChatMode, ProjectChatSettings, ProjectFile, ProjectFolders, ProjectPaths, ProjectTemplate, RESERVED_DIRS, STATE_DIR,
+    ChatMode, ProjectChatSettings, ProjectFile, ProjectFolders, ProjectInference, ProjectPaths,
+    ProjectTemplate, RESERVED_DIRS, STATE_DIR,
 };
 use crate::projects::templates;
 use crate::projects::{Project, SourceFile, SourceStatus};
@@ -242,16 +243,23 @@ fn register(
         .unwrap_or_default();
 
     // An existing manifest keeps its layout, diary setting and RAG scope; a
-    // fresh folder gets the defaults.
-    let (folders, diary_enabled, rag_paths) = on_disk
+    // fresh folder gets the defaults. The inference choice is preserved the
+    // same way, so reopening a folder never silently switches it back.
+    let (folders, diary_enabled, rag_paths, inference) = on_disk
         .as_ref()
         .map(|file: &ProjectFile| {
-            (file.folders.clone(), file.diary_enabled, file.rag_paths.clone())
+            (
+                file.folders.clone(),
+                file.diary_enabled,
+                file.rag_paths.clone(),
+                file.inference.clone(),
+            )
         })
         .unwrap_or((
             ProjectFolders::default(),
             false,
             Vec::new(),
+            ProjectInference::default(),
         ));
 
     paths.write(&ProjectFile {
@@ -265,6 +273,7 @@ fn register(
         diary_enabled,
         rag_paths: rag_paths.clone(),
         chat_settings: ProjectChatSettings::default(),
+        inference: inference.clone(),
     })?;
     paths.ensure_structure(&folders, diary_enabled)?;
 
@@ -277,6 +286,7 @@ fn register(
         system_prompt,
         chat_mode,
         chat_settings: ProjectChatSettings::default(),
+        inference,
         last_opened_at: Some(time::now_iso()),
     };
 
@@ -515,6 +525,42 @@ pub fn set_diary(
     };
     // Persist diary toggle to registry/state.json like other setters.
     // (diary_enabled lives in project.json on disk; registry keeps the record in sync.)
+    registry.upsert(updated.clone());
+    registry.save(&dirs.state_file)?;
+
+    Ok(to_project(&Context { registry, dirs }, &updated))
+}
+
+/// Stores the project's inference choice (local, API, or local-only). The
+/// choice lives in both `project.json` and the registry so the project opens
+/// with the same backend it was last used with.
+pub fn set_inference(
+    registry: &mut Registry,
+    dirs: &AppDirs,
+    id: &str,
+    inference: ProjectInference,
+) -> AppResult<Project> {
+    let record = registry
+        .find(id)
+        .cloned()
+        .ok_or_else(|| AppError::UnknownProject(id.to_string()))?;
+
+    let paths = ProjectPaths::new(record.path.clone());
+    let mut file = paths.read().unwrap_or_else(|| {
+        ProjectFile::new(
+            record.id.clone(),
+            record.name.clone(),
+            record.template,
+            record.internet_enabled,
+        )
+    });
+    file.inference = inference.clone();
+    paths.write(&file)?;
+
+    let updated = ProjectRecord {
+        inference,
+        ..record
+    };
     registry.upsert(updated.clone());
     registry.save(&dirs.state_file)?;
 

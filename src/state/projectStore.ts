@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import * as projectsApi from "../api/projects";
-import type { ChatMode, Project, ProjectTemplate, SourceFile } from "../types";
+import type { ChatMode, Project, ProjectInference, ProjectTemplate, SourceFile } from "../types";
 
 import { useNavStore } from "./navStore";
 
@@ -21,6 +21,7 @@ interface ProjectState {
   setSystemPrompt(prompt: string | null): Promise<void>;
   setChatMode(mode: ChatMode): Promise<void>;
   setDiary(enabled: boolean): Promise<void>;
+  setInference(inference: ProjectInference): Promise<void>;
   createFolder(name: string): Promise<boolean>;
   addFolder(): Promise<void>;
   createProject(template: ProjectTemplate): Promise<void>;
@@ -128,6 +129,18 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
     if (!projectId) return;
     try {
       const project = await projectsApi.setProjectDiary(projectId, enabled);
+      set((state) => ({ projects: replaceProject(state.projects, project), error: null }));
+    } catch (error) {
+      set({ error: message(error) });
+    }
+  },
+
+  /** Chooses this project's inference backend. `local-only` blocks API use. */
+  setInference: async (inference) => {
+    const projectId = get().activeProjectId;
+    if (!projectId) return;
+    try {
+      const project = await projectsApi.setProjectInference(projectId, inference);
       set((state) => ({ projects: replaceProject(state.projects, project), error: null }));
     } catch (error) {
       set({ error: message(error) });

@@ -26,7 +26,8 @@ pub use permissions::{
 };
 pub use pipeline::{AuditLogHook, PermissionGate, ToolHook, ToolPipeline, TruncateOutputHook};
 pub use provider::{
-    list_providers, LlamaServerAdapter, ProviderAdapter, ProviderCapabilities, ProviderDescriptor,
+    list_providers, ApiTarget, InferenceTarget, LlamaServerAdapter, OpenAiCompatAdapter,
+    ProviderAdapter, ProviderCapabilities, ProviderDescriptor,
 };
 pub use registry::ToolRegistry;
 pub use tool::{ToolContext, ToolDefinition, ToolMeta};

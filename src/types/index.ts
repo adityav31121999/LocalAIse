@@ -14,6 +14,28 @@ export type ProjectTemplate = "budget" | "content-writing" | "research" | "gener
 /** How the assistant answers in this project's chat: plain chat or agent. */
 export type ChatMode = "chat" | "agent";
 
+/** Which backend a project may use. */
+export type InferenceMode = "local" | "api" | "local-only";
+
+/** A project's inference choice, stored in `project.json`. */
+export interface ProjectInference {
+  mode: InferenceMode;
+  /** Which configured API provider to use in `api` mode. */
+  providerId: string | null;
+}
+
+/** One configured OpenAI-compatible provider. The key itself never reaches the UI. */
+export interface ApiProvider {
+  id: string;
+  label: string;
+  baseUrl: string;
+  model: string;
+  allowPrivateIp: boolean;
+  useMaxCompletionTokens: boolean;
+  /** True when a key is stored in the OS keychain. */
+  hasKey: boolean;
+}
+
 export type SourceStatus = "indexed" | "indexing" | "pending" | "error";
 
 export interface Project {
@@ -27,6 +49,8 @@ export interface Project {
   systemPrompt: string | null;
   /** The assistant this project's chat uses: plain chat or the tool-using agent. */
   chatMode: ChatMode;
+  /** Which inference backend this project may use. */
+  inference: ProjectInference;
   /** Whether the project keeps its own diary/ folder (one page per day). */
   diaryEnabled: boolean;
   /** Folders the user added to the project directory. */

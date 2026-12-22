@@ -110,6 +110,28 @@ fn default_max_tool_steps() -> u32 { 6 }
 fn default_history_limit() -> usize { 12 }
 fn default_retrieval_limit() -> usize { 4 }
 
+/// Which backend a project may use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InferenceMode {
+    /// Use the local llama-server, or an API provider if the project picks one.
+    #[default]
+    Local,
+    /// Use the configured OpenAI-compatible provider.
+    Api,
+    /// Never leave the machine, even if an API provider is configured.
+    LocalOnly,
+}
+
+/// Per-project inference choice, stored in `project.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProjectInference {
+    pub mode: InferenceMode,
+    /// Which entry of the global provider list to use in `Api` mode.
+    pub provider_id: Option<String>,
+}
+
 /// Contents of `<project>/project.json` - the manifest that manages the whole
 /// project directory.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -139,6 +161,9 @@ pub struct ProjectFile {
     /// Per-project chat settings (tool steps, history, retrieval limits).
     #[serde(default)]
     pub chat_settings: ProjectChatSettings,
+    /// Which inference backend this project may use.
+    #[serde(default)]
+    pub inference: ProjectInference,
 }
 
 impl ProjectFile {
@@ -154,6 +179,7 @@ impl ProjectFile {
             diary_enabled: false,
             rag_paths: Vec::new(),
             chat_settings: ProjectChatSettings::default(),
+            inference: ProjectInference::default(),
         }
     }
 }
@@ -259,5 +285,31 @@ impl ProjectPaths {
         std::fs::create_dir_all(&self.root)?;
         std::fs::write(self.project_file(), serde_json::to_string_pretty(file)?)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_manifest_without_inference_means_local() {
+        // Every project.json written before this field existed must still open.
+        let raw = r#"{"id":"p","name":"P","template":"general"}"#;
+        let file: ProjectFile = serde_json::from_str(raw).unwrap();
+        assert_eq!(file.inference.mode, InferenceMode::Local);
+        assert_eq!(file.inference.provider_id, None);
+    }
+
+    #[test]
+    fn local_only_round_trips() {
+        let inference = ProjectInference {
+            mode: InferenceMode::LocalOnly,
+            provider_id: Some("prov-1".to_string()),
+        };
+        let raw = serde_json::to_string(&inference).unwrap();
+        let back: ProjectInference = serde_json::from_str(&raw).unwrap();
+        assert_eq!(back, inference);
+        assert!(raw.contains("local-only"));
     }
 }

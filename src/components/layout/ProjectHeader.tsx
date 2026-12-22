@@ -7,7 +7,14 @@ import {
   FolderIcon,
 } from "../ui/icons";
 import { templateBadgeClass, templateLabel } from "../../util/format";
-import type { Project, WorkspaceTab } from "../../types";
+import { listApiProviders } from "../../api/providers";
+import { useProjectStore } from "../../state/projectStore";
+import type {
+  ApiProvider,
+  InferenceMode,
+  Project,
+  WorkspaceTab,
+} from "../../types";
 
 interface ProjectHeaderProps {
   project: Project;
@@ -37,7 +44,33 @@ export function ProjectHeader({
 }: ProjectHeaderProps) {
   const [crumbOpen, setCrumbOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [providers, setProviders] = useState<ApiProvider[]>([]);
   const crumbRef = useRef<HTMLDivElement>(null);
+  const setInference = useProjectStore((state) => state.setInference);
+
+  // The provider list is only needed once the menu is open.
+  useEffect(() => {
+    if (!crumbOpen) return;
+    let alive = true;
+    void listApiProviders()
+      .then((list) => {
+        if (alive) setProviders(list);
+      })
+      .catch(() => {
+        if (alive) setProviders([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [crumbOpen]);
+
+  const changeMode = (mode: InferenceMode) => {
+    const providerId =
+      mode === "api"
+        ? project.inference.providerId ?? providers[0]?.id ?? null
+        : project.inference.providerId;
+    void setInference({ mode, providerId });
+  };
 
   useEffect(() => {
     if (!crumbOpen) return;
@@ -122,9 +155,59 @@ export function ProjectHeader({
                   {copied ? "Path copied" : "Copy path"}
                 </button>
               </div>
+              <div className="crumb__menu-meta">Inference backend</div>
+              <div className="crumb__menu-actions">
+                <select
+                  className="text-input"
+                  value={project.inference.mode}
+                  onChange={(event) => changeMode(event.target.value as InferenceMode)}
+                  aria-label="Inference backend"
+                >
+                  <option value="local">Local</option>
+                  <option value="api">API</option>
+                  <option value="local-only">Local only</option>
+                </select>
+                {project.inference.mode === "api" && (
+                  <select
+                    className="text-input"
+                    value={project.inference.providerId ?? ""}
+                    onChange={(event) =>
+                      void setInference({
+                        mode: "api",
+                        providerId: event.target.value || null,
+                      })
+                    }
+                    aria-label="API provider"
+                  >
+                    <option value="">Choose provider…</option>
+                    {providers.map((provider) => (
+                      <option key={provider.id} value={provider.id}>
+                        {provider.label} ({provider.model})
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
             </div>
           )}
         </div>
+
+        <span
+          className={`badge ${
+            project.inference.mode === "api"
+              ? "badge--attention"
+              : project.inference.mode === "local-only"
+                ? "badge--local"
+                : "badge--general"
+          }`}
+          title="Inference backend for this project"
+        >
+          {project.inference.mode === "api"
+            ? "API"
+            : project.inference.mode === "local-only"
+              ? "Local only"
+              : "Local"}
+        </span>
       </div>
 
       <nav className="tabs" role="tablist" aria-label="Project views">

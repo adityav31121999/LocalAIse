@@ -30,12 +30,12 @@ use crate::error::AppResult;
 use crate::harness::{
     load_project_instructions, mcp, AgentRegistry, AuditLogHook, CheckpointHook,
     CheckpointManager, HarnessEvent, HarnessEventStore, InteractivePermissionGate,
-    LlamaServerAdapter, PermissionPolicy, ProviderAdapter, RuntimeRequest, ToolContext,
+    OpenAiCompatAdapter, PermissionPolicy, ProviderAdapter, RuntimeRequest, ToolContext,
     ToolPipeline, ToolRegistry, TruncateOutputHook,
 };
 use crate::projects::chats::{AgentStep, AgentToolStep};
-use crate::runtime::client::{SamplingParams, Timings, Usage};
-use crate::runtime::{CallUsage, Serving};
+use crate::runtime::client::{Endpoint, SamplingParams, Timings, Usage};
+use crate::runtime::CallUsage;
 use crate::util::hash;
 
 /// Tool notes and answers are clipped, so one tool call cannot flood a line
@@ -158,7 +158,7 @@ fn tool_specs(internet_enabled: bool) -> Vec<Value> {
 /// the loop without losing the steps already produced.
 #[allow(clippy::too_many_arguments)]
 pub async fn run(
-    serving: &Serving,
+    endpoint: &Endpoint,
     model_label: &str,
     system: String,
     history: Vec<HistoryTurn>,
@@ -178,7 +178,7 @@ pub async fn run(
     on_request: impl Fn(RuntimeRequest) + Send + Sync + 'static,
 ) -> AppResult<AgentTurn> {
     run_with_depth(
-        serving,
+        endpoint,
         model_label,
         system,
         history,
@@ -203,7 +203,7 @@ pub async fn run(
 
 #[allow(clippy::too_many_arguments)]
 pub async fn run_with_depth(
-    serving: &Serving,
+    endpoint: &Endpoint,
     model_label: &str,
     system: String,
     history: Vec<HistoryTurn>,
@@ -291,7 +291,7 @@ pub async fn run_with_depth(
         personal_space,
         internet_enabled,
         should_stop: &should_stop,
-        serving: Some(serving),
+        endpoint: Some(endpoint),
         model_label: Some(model_label),
         sampling: Some(sampling.clone()),
         depth,
@@ -315,7 +315,7 @@ pub async fn run_with_depth(
     let mut step = 0u32;
     let mut cancelled = false;
 
-    let provider = LlamaServerAdapter::new(serving, model_label);
+    let provider = OpenAiCompatAdapter::new(endpoint, model_label);
 
     loop {
         // Stop between model calls so a paused turn never starts another one.

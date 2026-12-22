@@ -17,6 +17,7 @@ use tauri::{AppHandle, Emitter, State};
 use crate::agent::agent_chat;
 use crate::activity::log as activity;
 use crate::error::{AppError, AppResult};
+use crate::harness::provider::InferenceTarget;
 use crate::ingest::pipeline::ingest_file;
 use crate::index::db::IndexDb;
 use crate::models::registry as models;
@@ -24,7 +25,7 @@ use crate::projects::chats::{self, AgentStep, ChatSession, StoredMessage};
 use crate::projects::layout::{ChatMode, ProjectPaths};
 use crate::retrieval::citations::Citation;
 use crate::retrieval::search::search_chunks;
-use crate::runtime::client::{self, SamplingParams};
+use crate::runtime::client::{self, Endpoint, SamplingParams};
 use crate::runtime::CallUsage;
 use crate::util::{hash, time};
 use crate::AppState;
@@ -187,7 +188,12 @@ pub async fn chat_send(
         sampling.max_tokens = Some(perf.max_output_tokens);
     }
 
-    let model = models::selected(&state.dirs, &settings).ok_or(AppError::NoModelSelected)?;
+    let model = if record.inference.mode == crate::projects::layout::InferenceMode::Api {
+        // An API-only setup may have no GGUF on disk at all.
+        None
+    } else {
+        Some(models::selected(&state.dirs, &settings).ok_or(AppError::NoModelSelected)?)
+    };
 
     // Image is the only supported multimodal modality. The projector is not
     // loaded at server startup — it is only passed when this turn attaches
@@ -202,16 +208,17 @@ pub async fn chat_send(
                     .collect::<Vec<_>>(),
             )
         });
-    let projector_path = models::projector_for(&model);
+    let projector_path = model.as_deref().and_then(models::projector_for);
     let projector = if needs_projector {
         projector_path.as_deref()
     } else {
         None
     };
 
-    // The runtime resolves the device and starts the server. The projector
-    // is passed through only when an image needs to be embedded.
-    let serving = crate::commands::runtime::ensure(&state, &settings, projector)?;
+    // One resolver decides local vs API. In API mode it never starts
+    // llama-server; in LocalOnly mode it can never return a remote target.
+    let target =
+        crate::commands::runtime::resolve_inference(&state, &settings, &record, projector)?;
 
     // 1. Load or start the session that this turn belongs to.
     let paths = ProjectPaths::new(record.path.clone());
@@ -413,74 +420,93 @@ covered by the provided context.",
 
     log::info!("[chat] chat_send starting: project_id={}, prompt={:?}, session_id={:?}", project_id, prompt, session_id);
 
-    let check_alive = || {
-        state.supervisor().map(|mut s| s.check_alive()).unwrap_or(true)
-    };
+    let endpoint = match &target {
+        // A remote provider has no child process and no startup handshake.
+        InferenceTarget::Remote(_) => target.endpoint(),
+        InferenceTarget::Local(local_serving) => {
+            let serving = local_serving.clone();
+            let model = model
+                .as_ref()
+                .expect("local inference always resolves a model");
 
-    // Remember whether this launch uses a GPU before readiness checks can clear
-    // a crashed child from the supervisor.
-    let launched_on_gpu = state
-        .supervisor()
-        .ok()
-        .map(|supervisor| supervisor.launched_on_gpu())
-        .unwrap_or(false);
+            let check_alive = || {
+                state.supervisor().map(|mut s| s.check_alive()).unwrap_or(true)
+            };
 
-    let serving = match client::wait_until_ready_with_check(&serving, check_alive).await {
-        Ok(()) => {
-            log::info!("[chat] runtime ready on port {}", serving.port);
-            serving
-        }
-        Err(error) => {
-            log::warn!("[chat] runtime failed ready check on port {}: {error}", serving.port);
-            // Check if this was a GPU run. If so, attempt fallback to CPU once.
-            if launched_on_gpu {
-                log::info!("[chat] GPU run failed ready check; falling back to CPU backend...");
-                if let Ok(mut supervisor) = state.supervisor() {
-                    supervisor.stop();
-                    supervisor.set_fallback_notice(Some(
-                        "GPU runtime failed health check. Fell back to CPU backend.".to_string(),
-                    ));
+            // Remember whether this launch uses a GPU before readiness checks can clear
+            // a crashed child from the supervisor.
+            let launched_on_gpu = state
+                .supervisor()
+                .ok()
+                .map(|supervisor| supervisor.launched_on_gpu())
+                .unwrap_or(false);
+
+            let serving = match client::wait_until_ready_with_check(&serving, check_alive).await {
+                Ok(()) => {
+                    log::info!("[chat] runtime ready on port {}", serving.port);
+                    serving
                 }
+                Err(error) => {
+                    log::warn!("[chat] runtime failed ready check on port {}: {error}", serving.port);
+                    // Check if this was a GPU run. If so, attempt fallback to CPU once.
+                    if launched_on_gpu {
+                        log::info!("[chat] GPU run failed ready check; falling back to CPU backend...");
+                        if let Ok(mut supervisor) = state.supervisor() {
+                            supervisor.stop();
+                            supervisor.set_fallback_notice(Some(
+                                "GPU runtime failed health check. Fell back to CPU backend.".to_string(),
+                            ));
+                        }
 
-                // Force a CPU setup and launch
-                let cpu_settings = settings.clone();
-                let mut cpu_profile = cpu_settings.performance.clone();
-                cpu_profile.device = crate::runtime::profile::ComputeDevice::Cpu;
+                        // Force a CPU setup and launch
+                        let cpu_settings = settings.clone();
+                        let mut cpu_profile = cpu_settings.performance.clone();
+                        cpu_profile.device = crate::runtime::profile::ComputeDevice::Cpu;
 
-                let cpu_server = crate::runtime::backend::resolve_cpu_server(&state.dirs, &cpu_settings)
-                    .ok_or(AppError::msg("no CPU-capable llama-server found"))?;
+                        let cpu_server = crate::runtime::backend::resolve_cpu_server(&state.dirs, &cpu_settings)
+                            .ok_or(AppError::msg("no CPU-capable llama-server found"))?;
 
-                let cpu_serving = {
-                    let mut supervisor = state.supervisor()?;
-                    supervisor.ensure(&crate::runtime::supervisor::LaunchRequest {
-                        model: model.as_path(),
-                        projector,
-                        server: cpu_server.as_path(),
-                        profile: &cpu_profile,
-                        backend: None,
-                    })?
-                };
+                        let cpu_serving = {
+                            let mut supervisor = state.supervisor()?;
+                            supervisor.ensure(&crate::runtime::supervisor::LaunchRequest {
+                                model: model.as_path(),
+                                projector,
+                                server: cpu_server.as_path(),
+                                profile: &cpu_profile,
+                                backend: None,
+                            })?
+                        };
 
-                if let Err(retry_err) = client::wait_until_ready_with_check(&cpu_serving, check_alive).await {
-                    log::error!("[chat] CPU fallback failed ready check: {retry_err}");
-                    if let Ok(mut supervisor) = state.supervisor() {
-                        supervisor.mark_failed(retry_err.to_string());
+                        if let Err(retry_err) = client::wait_until_ready_with_check(&cpu_serving, check_alive).await {
+                            log::error!("[chat] CPU fallback failed ready check: {retry_err}");
+                            if let Ok(mut supervisor) = state.supervisor() {
+                                supervisor.mark_failed(retry_err.to_string());
+                            }
+                            return Err(retry_err);
+                        }
+
+                        log::info!("[chat] CPU fallback ready on port {}", cpu_serving.port);
+                        cpu_serving
+                    } else {
+                        if let Ok(mut supervisor) = state.supervisor() {
+                            supervisor.mark_failed(error.to_string());
+                        }
+                        return Err(error);
                     }
-                    return Err(retry_err);
                 }
-
-                log::info!("[chat] CPU fallback ready on port {}", cpu_serving.port);
-                cpu_serving
-            } else {
-                if let Ok(mut supervisor) = state.supervisor() {
-                    supervisor.mark_failed(error.to_string());
-                }
-                return Err(error);
-            }
+            };
+            Endpoint::local(&serving)
         }
     };
 
-    let model_label = models::label(&model);
+    let model_label = match &target {
+        InferenceTarget::Remote(api) => api.model.clone(),
+        InferenceTarget::Local(_) => models::label(
+            model
+                .as_ref()
+                .expect("local inference always resolves a model"),
+        ),
+    };
     let emitter = app.clone();
     let emit = |reasoning: bool, call: Option<u32>, delta: &str| {
         let mut payload = serde_json::json!({
@@ -544,7 +570,7 @@ covered by the provided context.",
             let emitter_req = emitter.clone();
             let project_id_req = project_id.clone();
             let turn = agent_chat::run(
-                &serving,
+                &endpoint,
                 &model_label,
                 system.clone(),
                 history,
@@ -587,8 +613,8 @@ covered by the provided context.",
                 turn.cancelled,
             )
         } else {
-            let completion = client::complete_stream(
-                &serving,
+            let completion = client::complete_stream_at(
+                &endpoint,
                 &model_label,
                 &messages,
                 // A brand-new chat never reuses another conversation's cache.

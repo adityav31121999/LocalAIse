@@ -9,8 +9,7 @@ use chrono::Utc;
 
 use super::plan::ResearchPlan;
 use crate::error::AppResult;
-use crate::runtime::client::{self, SamplingParams};
-use crate::runtime::Serving;
+use crate::runtime::client::{self, Endpoint, SamplingParams};
 use crate::tools::ToolResult;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -25,7 +24,7 @@ pub struct ResearchReportResult {
 /// Executes approved research plan steps.
 pub async fn execute_research(
     project_root: &Path,
-    serving: &Serving,
+    endpoint: &Endpoint,
     model_label: &str,
     plan: &mut ResearchPlan,
     internet_enabled: bool,
@@ -132,7 +131,7 @@ pub async fn execute_research(
         client::message("user", prompt),
     ];
 
-    let report_markdown = client::complete(serving, model_label, &messages, SamplingParams::default()).await?;
+    let report_markdown = client::complete_at(endpoint, model_label, &messages, SamplingParams::default()).await?;
     plan.status = "completed".to_string();
 
     // Save report to outputs/deep-research/

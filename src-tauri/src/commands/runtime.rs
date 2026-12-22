@@ -9,12 +9,16 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::config::app_config::Settings;
+use crate::config::app_config::{ProjectRecord, Settings};
 use crate::error::{AppError, AppResult};
+use crate::harness::provider::{ApiTarget, InferenceTarget};
 use crate::models::registry as models;
 use crate::models::shape::read_shape;
+use crate::network::policy;
+use crate::projects::layout::InferenceMode;
 use crate::runtime::backend;
 use crate::runtime::profile::InferenceProfile;
+use crate::runtime::secrets;
 use crate::runtime::supervisor::LaunchRequest;
 use crate::runtime::Serving;
 use crate::AppState;
@@ -100,6 +104,49 @@ pub fn ensure(
         Err(error) => {
             supervisor.mark_failed(error.to_string());
             Err(error)
+        }
+    }
+}
+
+/// Resolves where one project turn should run.
+///
+/// `Api` mode reads the provider from the global settings and its key from
+/// the OS keychain. `Local` and `LocalOnly` start the local server; a
+/// `LocalOnly` project therefore can never be handed a remote target, even
+/// when a provider is configured. There is deliberately no fallback from a
+/// failed local launch to an API.
+pub fn resolve_inference(
+    state: &AppState,
+    settings: &Settings,
+    project: &ProjectRecord,
+    projector: Option<&Path>,
+) -> AppResult<InferenceTarget> {
+    match project.inference.mode {
+        InferenceMode::Api => {
+            let provider_id = project.inference.provider_id.as_deref().ok_or_else(|| {
+                AppError::msg("This project uses an API backend but no provider is selected.")
+            })?;
+            let config = settings
+                .api_providers
+                .iter()
+                .find(|provider| provider.id == provider_id)
+                .ok_or_else(|| AppError::msg("The selected API provider no longer exists."))?;
+            policy::check_inference_endpoint(&config.base_url, config.allow_private_ip)?;
+            let api_key = secrets::get_api_key(&config.id)?.ok_or_else(|| {
+                AppError::msg("No API key is stored for this provider. Add one in Settings.")
+            })?;
+            Ok(InferenceTarget::Remote(ApiTarget {
+                provider_id: config.id.clone(),
+                label: config.label.clone(),
+                base_url: config.base_url.clone(),
+                model: config.model.clone(),
+                api_key,
+                allow_private_ip: config.allow_private_ip,
+                use_max_completion_tokens: config.use_max_completion_tokens,
+            }))
+        }
+        InferenceMode::Local | InferenceMode::LocalOnly => {
+            ensure(state, settings, projector).map(InferenceTarget::Local)
         }
     }
 }

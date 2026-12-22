@@ -7,12 +7,33 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::paths::AppDirs;
 use crate::error::{AppResult};
-use crate::projects::layout::{ChatMode, ProjectChatSettings, ProjectTemplate};
+use crate::projects::layout::{ChatMode, ProjectChatSettings, ProjectInference, ProjectTemplate};
 use crate::runtime::profile::InferenceProfile;
 use crate::util::paths::plain;
 
 fn default_true() -> bool {
     true
+}
+
+/// One OpenAI-compatible provider the user configured.
+///
+/// The API key is not part of this record: it lives in the OS keychain under
+/// the provider's `id`, so `state.json` never holds a secret.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ApiProviderConfig {
+    /// Stable id, also the keychain account (`provider:<id>`).
+    pub id: String,
+    /// What the settings page and the inference badge show.
+    pub label: String,
+    /// Origin plus API prefix, e.g. `https://api.openai.com/v1`.
+    pub base_url: String,
+    /// The model name sent in the request body.
+    pub model: String,
+    /// Allow a plain-HTTP endpoint on the local network (a LAN llama-server).
+    pub allow_private_ip: bool,
+    /// Send the token cap as `max_completion_tokens` instead of `max_tokens`.
+    pub use_max_completion_tokens: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -41,6 +62,10 @@ pub struct Settings {
     /// Defaults to true. Stored in state.json so it persists across restarts.
     #[serde(default = "default_true")]
     pub auto_update_check: bool,
+    /// OpenAI-compatible providers the user configured. Keys live in the
+    /// keychain; this list only holds what is safe to show.
+    #[serde(default)]
+    pub api_providers: Vec<ApiProviderConfig>,
 }
 
 impl Settings {}
@@ -63,6 +88,10 @@ pub struct ProjectRecord {
     /// Per-project chat settings (tool steps, history, retrieval limits).
     #[serde(default)]
     pub chat_settings: ProjectChatSettings,
+    /// Which inference backend this project may use. `Local` by default;
+    /// `LocalOnly` blocks an API even when one is configured.
+    #[serde(default)]
+    pub inference: ProjectInference,
     pub last_opened_at: Option<String>,
 }
 
@@ -212,6 +241,13 @@ mod tests {
         settings.performance = profile(32_768);
         settings.performance = InferenceProfile::desktop_default();
         assert_eq!(settings.performance, InferenceProfile::desktop_default());
+    }
+
+    #[test]
+    fn a_state_file_without_api_providers_still_loads() {
+        // v0.1.3 wrote no apiProviders field; it must read as an empty list.
+        let settings: Settings = serde_json::from_str(r#"{"autoUpdateCheck": false}"#).unwrap();
+        assert!(settings.api_providers.is_empty());
     }
 
     #[test]

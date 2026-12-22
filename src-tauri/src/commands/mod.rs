@@ -11,5 +11,6 @@ pub mod gpu;
 pub mod models;
 pub mod personal;
 pub mod projects;
+pub mod providers;
 pub mod research;
 pub mod runtime;
