@@ -6,6 +6,7 @@
 //! rollback journal on purpose: WAL files corrupt easily when the folder sits
 //! in OneDrive or Google Drive.
 
+pub mod scheduler;
 pub mod tools;
 
 use std::path::Path;
@@ -310,6 +311,15 @@ impl PlannerDb {
 
     pub fn mark_reminder_fired(&self, id: &str) -> AppResult<()> {
         self.conn.execute("UPDATE reminders SET fired = 1 WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    /// Moves a recurring reminder to its next occurrence and keeps it unfired.
+    pub fn reschedule_reminder(&self, id: &str, due_at: &str) -> AppResult<()> {
+        self.conn.execute(
+            "UPDATE reminders SET due_at = ?2, fired = 0 WHERE id = ?1",
+            params![id, due_at],
+        )?;
         Ok(())
     }
 

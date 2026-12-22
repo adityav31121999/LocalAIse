@@ -103,12 +103,35 @@ pub fn run() {
     #[cfg(windows)]
     let mut builder = tauri::Builder::default()
         .plugin(log_plugin)
-        .plugin(tauri_plugin_dialog::init());
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None::<Vec<&str>>,
+        ))
+        .on_window_event(|window, event| {
+            // Closing the window keeps the reminder ticker alive in the tray.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        });
 
     #[cfg(not(windows))]
     let builder = tauri::Builder::default()
         .plugin(log_plugin)
-        .plugin(tauri_plugin_dialog::init());
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None::<Vec<&str>>,
+        ))
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        });
 
     #[cfg(windows)]
     {
@@ -141,6 +164,15 @@ pub fn run() {
 
             // Keep every project's index in step with its folder's files.
             crate::projects::watcher::start(app.handle());
+
+            // Reminders are PC-only: the tray keeps the ticker alive while the
+            // window is hidden, and autostart brings it back after a reboot.
+            setup_tray(app.handle())?;
+            use tauri_plugin_autostart::ManagerExt as _;
+            if let Err(error) = app.handle().autolaunch().enable() {
+                log::warn!("[startup] could not enable autostart: {error}");
+            }
+            crate::planner::scheduler::start(app.handle());
 
             Ok(())
         })
@@ -268,10 +300,54 @@ pub fn run() {
         .run(on_event);
 }
 
+/// Brings the main window back from the tray.
+fn show_main(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// Adds the tray icon: left click shows the window, the menu can quit for real.
+fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+    let show = MenuItem::with_id(app, "show", "Show LocalAIse", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &quit])?;
+
+    let mut builder = TrayIconBuilder::new()
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => show_main(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
 /// Stops llama-server on the way out, so closing the window never leaves a
 /// model loaded in the background.
 fn on_event(app: &AppHandle, event: tauri::RunEvent) {
     if let tauri::RunEvent::Exit = event {
+        crate::planner::scheduler::stop();
         crate::projects::watcher::stop();
         if let Some(state) = app.try_state::<AppState>() {
             if let Ok(mut supervisor) = state.supervisor.lock() {

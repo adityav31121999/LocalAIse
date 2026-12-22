@@ -39,8 +39,11 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
+# Reminders are desktop-only: a toast while the app runs in the tray.
+tauri-plugin-notification = "2"
+tauri-plugin-autostart = "2"
 # Structured logging. In dev the log lines land in the terminal that runs
 # `npm start`; file output covers release builds, where there is no console.
 tauri-plugin-log = "2"
