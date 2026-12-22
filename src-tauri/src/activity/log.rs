@@ -20,7 +20,7 @@ const MAX_ROWS: usize = 200;
 pub enum ActivityKind {
     /// Stayed inside the machine.
     Local,
-    /// Left the machine. Only possible with the project's internet toggle on.
+    /// Left the machine: a web request, or inference against an API provider.
     Network,
 }
 

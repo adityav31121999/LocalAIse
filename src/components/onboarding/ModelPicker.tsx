@@ -6,7 +6,7 @@ const CATALOG_OPTIONS = [
   { id: "gemma-4b", name: "Gemma 4B Instruct (Q4_K_M)", size: "2.9 GB", tier: "Small/Medium" },
 ];
 
-export function ModelPicker({ onNext, onBack }: { onNext: () => void; onBack: () => void }) {
+export function ModelPicker({ onNext, onBack, onSkip }: { onNext: () => void; onBack: () => void; onSkip: () => void }) {
   const [selected, setSelected] = useState(CATALOG_OPTIONS[1].id);
 
   return (
@@ -47,14 +47,22 @@ export function ModelPicker({ onNext, onBack }: { onNext: () => void; onBack: ()
         ))}
       </div>
 
-      <div style={{ display: "flex", justifyContent: "space-between" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <button className="btn btn--subtle" onClick={onBack}>
           Back
         </button>
-        <button className="btn btn--primary" onClick={onNext}>
-          Next: Personal Space →
-        </button>
+        <div style={{ display: "flex", gap: "8px" }}>
+          <button className="btn btn--secondary" onClick={onSkip} title="Add an API key in Settings instead">
+            Skip download
+          </button>
+          <button className="btn btn--primary" onClick={onNext}>
+            Next: Personal Space →
+          </button>
+        </div>
       </div>
+      <p className="muted" style={{ fontSize: "12px", marginTop: "10px", textAlign: "right" }}>
+        No model yet? Skip this step and add an API key under Settings → Model &amp; Runtime → API Backend.
+      </p>
     </div>
   );
 }

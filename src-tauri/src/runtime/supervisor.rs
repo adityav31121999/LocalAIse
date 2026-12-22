@@ -275,20 +275,6 @@ impl Supervisor {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::Supervisor;
-
-    #[test]
-    fn check_alive_does_not_forget_whether_the_launch_used_gpu() {
-        let mut supervisor = Supervisor::new();
-        supervisor.launched_on_gpu = true;
-
-        assert!(!supervisor.check_alive());
-        assert!(supervisor.launched_on_gpu());
-    }
-}
-
 impl Default for Supervisor {
     fn default() -> Self {
         Self::new()
@@ -301,4 +287,18 @@ fn default_threads() -> usize {
         .map(|value| value.get())
         .unwrap_or(2);
     cores.saturating_sub(1).max(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Supervisor;
+
+    #[test]
+    fn check_alive_does_not_forget_whether_the_launch_used_gpu() {
+        let mut supervisor = Supervisor::new();
+        supervisor.launched_on_gpu = true;
+
+        assert!(!supervisor.check_alive());
+        assert!(supervisor.launched_on_gpu());
+    }
 }

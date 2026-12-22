@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::config::app_config::{ProjectRecord, Settings};
+use crate::config::app_config::{ApiProviderConfig, ProjectRecord, Settings};
 use crate::error::{AppError, AppResult};
 use crate::harness::provider::{ApiTarget, InferenceTarget};
 use crate::models::registry as models;
@@ -123,14 +123,7 @@ pub fn resolve_inference(
 ) -> AppResult<InferenceTarget> {
     match project.inference.mode {
         InferenceMode::Api => {
-            let provider_id = project.inference.provider_id.as_deref().ok_or_else(|| {
-                AppError::msg("This project uses an API backend but no provider is selected.")
-            })?;
-            let config = settings
-                .api_providers
-                .iter()
-                .find(|provider| provider.id == provider_id)
-                .ok_or_else(|| AppError::msg("The selected API provider no longer exists."))?;
+            let config = api_provider(settings, project.inference.provider_id.as_deref())?;
             policy::check_inference_endpoint(&config.base_url, config.allow_private_ip)?;
             let api_key = secrets::get_api_key(&config.id)?.ok_or_else(|| {
                 AppError::msg("No API key is stored for this provider. Add one in Settings.")
@@ -148,5 +141,54 @@ pub fn resolve_inference(
         InferenceMode::Local | InferenceMode::LocalOnly => {
             ensure(state, settings, projector).map(InferenceTarget::Local)
         }
+    }
+}
+
+/// Finds the provider a project points at. The errors are deliberately
+/// explicit: there is no fallback to the local runtime from here.
+fn api_provider<'a>(
+    settings: &'a Settings,
+    provider_id: Option<&str>,
+) -> AppResult<&'a ApiProviderConfig> {
+    let provider_id = provider_id.ok_or_else(|| {
+        AppError::msg("This project uses an API backend but no provider is selected.")
+    })?;
+    settings
+        .api_providers
+        .iter()
+        .find(|provider| provider.id == provider_id)
+        .ok_or_else(|| {
+            AppError::msg(
+                "The selected API provider no longer exists. Pick another one in the project menu.",
+            )
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings_with(id: &str) -> Settings {
+        let mut settings = Settings::default();
+        settings.api_providers.push(ApiProviderConfig {
+            id: id.to_string(),
+            label: "Test".to_string(),
+            base_url: "https://api.example.com".to_string(),
+            model: "model".to_string(),
+            ..Default::default()
+        });
+        settings
+    }
+
+    #[test]
+    fn a_missing_provider_is_an_error_not_a_local_fallback() {
+        assert!(api_provider(&Settings::default(), Some("gone")).is_err());
+        assert!(api_provider(&Settings::default(), None).is_err());
+    }
+
+    #[test]
+    fn a_known_provider_resolves() {
+        let settings = settings_with("prov-1");
+        assert_eq!(api_provider(&settings, Some("prov-1")).unwrap().id, "prov-1");
     }
 }

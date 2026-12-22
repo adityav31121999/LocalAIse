@@ -30,7 +30,11 @@ export default function App() {
           <HardwareCheck onNext={() => setOnboardingStep(2)} onBack={() => setOnboardingStep(0)} />
         )}
         {onboardingStep === 2 && (
-          <ModelPicker onNext={() => setOnboardingStep(3)} onBack={() => setOnboardingStep(1)} />
+          <ModelPicker
+            onNext={() => setOnboardingStep(3)}
+            onBack={() => setOnboardingStep(1)}
+            onSkip={() => setOnboardingStep(3)}
+          />
         )}
         {onboardingStep === 3 && (
           <PersonalFolderPicker onFinish={completeOnboarding} onBack={() => setOnboardingStep(2)} />

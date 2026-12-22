@@ -137,8 +137,10 @@ struct ChatRequest<'a> {
     /// llama-server reuse the longest matching prompt prefix.
     #[serde(skip_serializing_if = "Option::is_none")]
     cache_prompt: Option<bool>,
-    /// Ask llama-server to close the stream with the turn's token counts.
-    stream_options: StreamOptions,
+    /// Ask the server to close the stream with the turn's token counts.
+    /// Omitted when a provider rejects the field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream_options: Option<StreamOptions>,
     /// Maximum tokens the model may generate in this turn.
     #[serde(skip_serializing_if = "Option::is_none")]
     max_tokens: Option<u32>,
@@ -194,8 +196,18 @@ fn client_for(endpoint: &Endpoint, timeout: Duration) -> AppResult<reqwest::Clie
         builder.no_proxy()
     };
     builder
+        // Inference requests never follow redirects: a 302 to a metadata
+        // address would bypass the pre-flight endpoint policy check.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|error| AppError::msg(format!("could not prepare the request: {error}")))
+}
+
+/// True when a provider's error text complains about `stream_options`, so the
+/// caller can retry without it instead of failing the whole turn.
+fn mentions_stream_options(detail: &str) -> bool {
+    let lower = detail.to_ascii_lowercase();
+    lower.contains("stream_options") || lower.contains("include_usage")
 }
 
 fn endpoint(serving: &Serving, path: &str) -> String {
@@ -309,7 +321,7 @@ pub async fn complete_at(
         // llama.cpp-only knobs are omitted for a remote provider.
         top_k: if endpoint.remote { None } else { sampling.top_k },
         cache_prompt: None,
-        stream_options: StreamOptions { include_usage: false },
+        stream_options: None,
         max_tokens,
         max_completion_tokens,
         reasoning_effort: sampling.reasoning_effort.as_deref(),
@@ -389,7 +401,7 @@ pub async fn complete_with_usage_at(
         top_p: sampling.top_p,
         top_k: if endpoint.remote { None } else { sampling.top_k },
         cache_prompt: None,
-        stream_options: StreamOptions { include_usage: true },
+        stream_options: None,
         max_tokens,
         max_completion_tokens,
         reasoning_effort: sampling.reasoning_effort.as_deref(),
@@ -638,7 +650,7 @@ pub async fn complete_stream_at(
     let http = client_for(endpoint, RESPONSE_TIMEOUT)?;
     let (max_tokens, max_completion_tokens) = endpoint.max_tokens_fields(sampling.max_tokens);
 
-    let request = ChatRequest {
+    let mut request = ChatRequest {
         model,
         messages,
         stream: true,
@@ -650,7 +662,7 @@ pub async fn complete_stream_at(
         } else {
             Some(false)
         },
-        stream_options: StreamOptions { include_usage: true },
+        stream_options: Some(StreamOptions { include_usage: true }),
         max_tokens,
         max_completion_tokens,
         reasoning_effort: sampling.reasoning_effort.as_deref(),
@@ -664,29 +676,43 @@ pub async fn complete_stream_at(
     let post_url = endpoint.chat_url();
     log::info!("[client] complete_stream: sending request to {} (model={}, reuse_cache={})", post_url, model, reuse_cache);
 
-    let response = http
-        .post(&post_url)
-        .bearer_auth(&endpoint.api_key)
-        .json(&request)
-        .send()
-        .await
-        .map_err(|error| {
-            log::error!("[client] complete_stream: post failed: {error}");
-            AppError::msg(format!("llama-server did not answer: {error}"))
-        })?;
+    let response = loop {
+        let response = http
+            .post(&post_url)
+            .bearer_auth(&endpoint.api_key)
+            .json(&request)
+            .send()
+            .await
+            .map_err(|error| {
+                log::error!("[client] complete_stream: post failed: {error}");
+                AppError::msg(format!("the model server did not answer: {error}"))
+            })?;
 
-    let status = response.status();
-    log::info!("[client] complete_stream: response status {}", status);
-    if !status.is_success() {
+        let status = response.status();
+        log::info!("[client] complete_stream: response status {}", status);
+        if status.is_success() {
+            break response;
+        }
+
         let detail = response.text().await.unwrap_or_default();
-        let detail = detail.trim();
+        let detail = detail.trim().to_string();
+        // Some OpenAI-compatible providers reject stream_options outright;
+        // retry once without it rather than failing the whole turn.
+        if endpoint.remote
+            && request.stream_options.is_some()
+            && mentions_stream_options(&detail)
+        {
+            log::warn!("[client] provider rejected stream_options; retrying without token usage");
+            request.stream_options = None;
+            continue;
+        }
         log::error!("[client] complete_stream: server rejected: status={}, detail={}", status, detail);
         return Err(AppError::ServerRejected(if detail.is_empty() {
             status.to_string()
         } else {
-            detail.to_string()
+            detail
         }));
-    }
+    };
 
     let mut full = String::new();
     let mut reasoning = String::new();
@@ -775,7 +801,8 @@ struct ToolChatRequest<'a> {
     top_p: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     top_k: Option<i32>,
-    stream_options: StreamOptions,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream_options: Option<StreamOptions>,
     /// Maximum tokens the model may generate in this turn.
     #[serde(skip_serializing_if = "Option::is_none")]
     max_tokens: Option<u32>,
@@ -830,7 +857,7 @@ pub async fn complete_stream_with_tools_at(
     let http = client_for(endpoint, RESPONSE_TIMEOUT)?;
     let (max_tokens, max_completion_tokens) = endpoint.max_tokens_fields(sampling.max_tokens);
 
-    let request = ToolChatRequest {
+    let mut request = ToolChatRequest {
         model,
         messages,
         tools,
@@ -838,7 +865,7 @@ pub async fn complete_stream_with_tools_at(
         temperature: sampling.temperature,
         top_p: sampling.top_p,
         top_k: if endpoint.remote { None } else { sampling.top_k },
-        stream_options: StreamOptions { include_usage: true },
+        stream_options: Some(StreamOptions { include_usage: true }),
         max_tokens,
         max_completion_tokens,
         reasoning_effort: sampling.reasoning_effort.as_deref(),
@@ -852,29 +879,43 @@ pub async fn complete_stream_with_tools_at(
     let post_url = endpoint.chat_url();
     log::info!("[client] complete: sending request to {} (model={})", post_url, model);
 
-    let response = http
-        .post(&post_url)
-        .bearer_auth(&endpoint.api_key)
-        .json(&request)
-        .send()
-        .await
-        .map_err(|error| {
-            log::error!("[client] complete_stream: post failed: {error}");
-            AppError::msg(format!("llama-server did not answer: {error}"))
-        })?;
+    let response = loop {
+        let response = http
+            .post(&post_url)
+            .bearer_auth(&endpoint.api_key)
+            .json(&request)
+            .send()
+            .await
+            .map_err(|error| {
+                log::error!("[client] complete_stream: post failed: {error}");
+                AppError::msg(format!("the model server did not answer: {error}"))
+            })?;
 
-    let status = response.status();
-    log::info!("[client] complete_stream: response status {}", status);
-    if !status.is_success() {
+        let status = response.status();
+        log::info!("[client] complete_stream: response status {}", status);
+        if status.is_success() {
+            break response;
+        }
+
         let detail = response.text().await.unwrap_or_default();
-        let detail = detail.trim();
+        let detail = detail.trim().to_string();
+        // Some OpenAI-compatible providers reject stream_options outright;
+        // retry once without it rather than failing the whole turn.
+        if endpoint.remote
+            && request.stream_options.is_some()
+            && mentions_stream_options(&detail)
+        {
+            log::warn!("[client] provider rejected stream_options; retrying without token usage");
+            request.stream_options = None;
+            continue;
+        }
         log::error!("[client] complete_stream: server rejected: status={}, detail={}", status, detail);
         return Err(AppError::ServerRejected(if detail.is_empty() {
             status.to_string()
         } else {
-            detail.to_string()
+            detail
         }));
-    }
+    };
 
     let mut full = String::new();
     let mut reasoning = String::new();
@@ -1009,5 +1050,12 @@ mod endpoint_tests {
 
         let remote = Endpoint::remote("https://api.example.com", "k", true);
         assert_eq!(remote.max_tokens_fields(Some(10)), (None, Some(10)));
+    }
+
+    #[test]
+    fn stream_option_errors_are_recognized_for_the_retry() {
+        assert!(mentions_stream_options("Unsupported parameter: stream_options"));
+        assert!(mentions_stream_options("include_usage is not supported"));
+        assert!(!mentions_stream_options("invalid api key"));
     }
 }

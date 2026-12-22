@@ -694,11 +694,24 @@ covered by the provided context.",
     session.system_prompt = Some(system.clone());
     let summary = chats::save(&chat_dir, &mut session)?;
 
+    // A remote turn is an outbound request, so it is filed as network activity
+    // with the same token accounting the status bar shows.
+    let remote = target.is_remote();
     let _ = activity::record(
         &paths,
-        activity::ActivityKind::Local,
-        "chat_send",
-        &summarize(&prompt),
+        if remote {
+            activity::ActivityKind::Network
+        } else {
+            activity::ActivityKind::Local
+        },
+        if remote { "chat_send_api" } else { "chat_send" },
+        &format!(
+            "{} (prompt {}, completion {}, total {} tokens)",
+            summarize(&prompt),
+            prompt_tokens,
+            completion_tokens,
+            total_tokens
+        ),
     );
 
     Ok(ChatStreamResult {

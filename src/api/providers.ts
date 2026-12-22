@@ -6,10 +6,13 @@ import type { ApiProvider } from "../types";
 
 export type ProviderDraft = Omit<ApiProvider, "hasKey">;
 
+/** Browser-only stand-in so `npm run dev` has something to show. */
+let mockProviders: ApiProvider[] = [];
+
 export async function listApiProviders(): Promise<ApiProvider[]> {
   if (isTauri) return invoke<ApiProvider[]>("list_api_providers");
   await delay(80);
-  return [];
+  return mockProviders.map((provider) => ({ ...provider }));
 }
 
 /** Adds or updates a provider. Omit `apiKey` to keep the stored key. */
@@ -19,7 +22,17 @@ export async function saveApiProvider(
 ): Promise<ApiProvider> {
   if (!isTauri) {
     await delay(80);
-    return { ...config, id: config.id || "mock-provider", hasKey: Boolean(apiKey) };
+    const existing = mockProviders.find((provider) => provider.id === config.id);
+    const saved: ApiProvider = {
+      ...config,
+      id: config.id || `mock-provider-${mockProviders.length + 1}`,
+      hasKey: Boolean(apiKey?.trim()) || Boolean(existing?.hasKey),
+    };
+    mockProviders = [
+      ...mockProviders.filter((provider) => provider.id !== saved.id),
+      saved,
+    ];
+    return saved;
   }
   return invoke<ApiProvider>("save_api_provider", {
     config,
@@ -28,19 +41,24 @@ export async function saveApiProvider(
 }
 
 export async function deleteApiProvider(providerId: string): Promise<void> {
-  if (!isTauri) return;
+  if (!isTauri) {
+    mockProviders = mockProviders.filter((provider) => provider.id !== providerId);
+    return;
+  }
   await invoke<void>("delete_api_provider", { providerId });
 }
 
 export async function testApiProvider(providerId: string): Promise<string> {
   if (!isTauri) {
     await delay(200);
-    return "ok (mock)";
+    return `ok (mock, ${providerId})`;
   }
   return invoke<string>("test_api_provider", { providerId });
 }
 
 export async function providerKeyStatus(providerId: string): Promise<boolean> {
-  if (!isTauri) return false;
+  if (!isTauri) {
+    return mockProviders.some((provider) => provider.id === providerId && provider.hasKey);
+  }
   return invoke<boolean>("provider_key_status", { providerId });
 }
