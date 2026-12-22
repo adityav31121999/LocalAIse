@@ -16,6 +16,9 @@ pub enum AppError {
     #[error("could not read project state: {0}")]
     Json(#[from] serde_json::Error),
 
+    #[error("could not read or write app data: {0}")]
+    Storage(#[from] rusqlite::Error),
+
     #[error("no local model is selected. Add a GGUF file under the models folder.")]
     NoModelSelected,
 

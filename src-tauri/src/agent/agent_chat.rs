@@ -270,6 +270,10 @@ pub async fn run_with_depth(
         .map(|list| list.iter().map(String::as_str).collect());
 
     let mut registry = ToolRegistry::with_builtins();
+    // Skills are project-scoped: bundled defaults plus the project's own
+    // overrides. Only the summary reaches the prompt; the tool expands one.
+    let skills = Arc::new(crate::skills::SkillRegistry::for_project(project_root));
+    registry.register(Arc::new(crate::skills::LoadSkillTool::new(skills)));
     mcp::register_project_mcp_tools(project_root, internet_enabled, &mut registry).await;
     let unlocked_tools = registry.enable_deferred_search(internet_enabled, allowlist_refs.as_deref());
 
@@ -721,6 +725,10 @@ mod tests {
                 "search_diary".to_string(),
                 "list_events".to_string(),
                 "delegate_task".to_string(),
+                "planner_today_summary".to_string(),
+                "planner_log_routine".to_string(),
+                "planner_add_reminder".to_string(),
+                "planner_upsert_job".to_string(),
             ]
         );
 

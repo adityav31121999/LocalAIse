@@ -10,6 +10,7 @@ pub mod files;
 pub mod gpu;
 pub mod models;
 pub mod personal;
+pub mod planner;
 pub mod projects;
 pub mod providers;
 pub mod research;

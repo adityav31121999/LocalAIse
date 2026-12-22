@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use super::registry::ToolRegistry;
 use super::subagent::DelegateTaskTool;
 use super::tool::{ToolContext, ToolDefinition, ToolMeta};
+use crate::planner::tools as planner_tools;
 use crate::sandbox::confirm::ActionKind;
 use crate::tools::{self, ToolResult};
 
@@ -22,6 +23,11 @@ pub fn register_builtins(registry: &mut ToolRegistry) {
     registry.register(Arc::new(DelegateTaskTool));
     registry.register(Arc::new(WebSearchTool));
     registry.register(Arc::new(WebFetchTool));
+    // Planner tools are plain Rust: no external runtime is needed for them.
+    registry.register(Arc::new(planner_tools::TodaySummaryTool));
+    registry.register(Arc::new(planner_tools::LogRoutineTool));
+    registry.register(Arc::new(planner_tools::AddReminderTool));
+    registry.register(Arc::new(planner_tools::UpsertJobTool));
 }
 
 struct ReadFileTool;

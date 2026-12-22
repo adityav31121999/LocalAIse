@@ -396,6 +396,15 @@ covered by the provided context.",
         system
     };
 
+    // Progressive skills: the prompt carries names and one-line descriptions
+    // only. The full playbook is loaded by the model through `load_skill`.
+    let skill_summary = crate::skills::SkillRegistry::for_project(&record.path).summary();
+    let system = if skill_summary.is_empty() {
+        system
+    } else {
+        format!("{system}\n\n{skill_summary}")
+    };
+
     // 3. Replay the tail of the conversation, then feed attached file chunks
     // as consecutive inputs, and finally ask the new question.
     let mut messages = vec![client::message("system", system.clone())];

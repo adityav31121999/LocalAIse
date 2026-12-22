@@ -16,11 +16,13 @@ pub mod ingest;
 pub mod models;
 pub mod network;
 pub mod personal;
+pub mod planner;
 pub mod projects;
 pub mod research;
 pub mod retrieval;
 pub mod runtime;
 pub mod sandbox;
+pub mod skills;
 pub mod tools;
 #[cfg(windows)]
 pub mod updater;
@@ -232,6 +234,19 @@ pub fn run() {
             commands::personal::export_calendar_ics,
             commands::personal::import_calendar_ics,
             commands::personal::search_personal,
+            commands::planner::planner_today_summary,
+            commands::planner::planner_list_routines,
+            commands::planner::planner_upsert_routine,
+            commands::planner::planner_log_routine,
+            commands::planner::planner_routine_logs,
+            commands::planner::planner_delete_routine,
+            commands::planner::planner_list_reminders,
+            commands::planner::planner_add_reminder,
+            commands::planner::planner_mark_reminder_fired,
+            commands::planner::planner_delete_reminder,
+            commands::planner::planner_list_jobs,
+            commands::planner::planner_upsert_job,
+            commands::planner::planner_delete_job,
             commands::activity::list_activity,
             #[cfg(windows)]
             updater::commands::check_now,
