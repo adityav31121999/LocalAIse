@@ -8,6 +8,7 @@ import {
 } from "../ui/icons";
 import { templateBadgeClass, templateLabel } from "../../util/format";
 import { listApiProviders } from "../../api/providers";
+import { plannerListReminders } from "../../api/planner";
 import { useProjectStore } from "../../state/projectStore";
 import type {
   ApiProvider,
@@ -29,6 +30,7 @@ const TABS: { id: WorkspaceTab; label: string }[] = [
   { id: "analysis", label: "Analysis" },
   { id: "research", label: "Research" },
   { id: "journal", label: "Journal" },
+  { id: "planner", label: "Planner" },
   { id: "activity", label: "Activity" },
 ];
 
@@ -47,6 +49,33 @@ export function ProjectHeader({
   const [providers, setProviders] = useState<ApiProvider[]>([]);
   const crumbRef = useRef<HTMLDivElement>(null);
   const setInference = useProjectStore((state) => state.setInference);
+  const [missedCount, setMissedCount] = useState(0);
+
+  // Poll the planner lightly so a missed reminder is visible on the tab.
+  useEffect(() => {
+    let alive = true;
+    const refresh = () => {
+      const now = Date.now();
+      void plannerListReminders()
+        .then((list) => {
+          if (!alive) return;
+          setMissedCount(list.filter((r) => !r.fired && Date.parse(r.dueAt) < now).length);
+        })
+        .catch(() => {
+          if (alive) setMissedCount(0);
+        });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 60_000);
+    window.addEventListener("planner:updated", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      window.removeEventListener("planner:updated", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [project.path]);
 
   // The provider list is only needed once the menu is open.
   useEffect(() => {
@@ -222,6 +251,15 @@ export function ProjectHeader({
               onClick={() => onTabChange(item.id)}
             >
               {item.label}
+              {item.id === "planner" && missedCount > 0 && (
+                <span
+                  className="badge badge--attention"
+                  style={{ marginLeft: 6 }}
+                  title={`${missedCount} missed reminder${missedCount === 1 ? "" : "s"}`}
+                >
+                  {missedCount}
+                </span>
+              )}
             </button>
           ))}
         </div>

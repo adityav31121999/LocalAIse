@@ -8,6 +8,7 @@ import { ActivityLog } from "../activity/ActivityLog";
 import { ReportView } from "../research/ReportView";
 import { ResearchPlanView } from "../research/ResearchPlanView";
 import { ProjectCalendarView as ProjectJournal } from "../calendar/ProjectCalendarView";
+import { PlannerView } from "../planner/PlannerView";
 import { useProjectStore } from "../../state/projectStore";
 import { useNavStore } from "../../state/navStore";
 import { RuntimeConfigProvider } from "../settings/runtime-config";
@@ -21,7 +22,7 @@ export function ProjectDashboard({ project }: { project: Project }) {
   // A configuration tab can be left open from the previous project; always
   // land on the workspace instead of an empty view.
   useEffect(() => {
-    if (!["chat", "files", "analysis", "research", "journal", "activity"].includes(tab)) {
+    if (!["chat", "files", "analysis", "research", "journal", "planner", "activity"].includes(tab)) {
       setTab("chat");
     }
   }, [tab, setTab]);
@@ -50,6 +51,8 @@ export function ProjectDashboard({ project }: { project: Project }) {
           <ResearchPlanView project={project} />
         ) : tab === "journal" ? (
           <ProjectJournal project={project} />
+        ) : tab === "planner" ? (
+          <PlannerView projectPath={project.path} />
         ) : (
           <ActivityLog project={project} />
         )}
