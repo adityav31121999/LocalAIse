@@ -1,5 +1,6 @@
 //! Core tool trait and execution context for the agent harness.
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use async_trait::async_trait;
@@ -13,8 +14,10 @@ use crate::tools::ToolResult;
 /// permission classification, and network gating.
 #[derive(Debug, Clone)]
 pub struct ToolMeta {
-    pub id: &'static str,
-    pub description: &'static str,
+    /// Built-ins stay zero-allocation (`'static`); MCP tools own their
+    /// strings instead of leaking them with `Box::leak`.
+    pub id: Cow<'static, str>,
+    pub description: Cow<'static, str>,
     pub parameters_schema: Value,
     pub action_kind: ActionKind,
     pub requires_internet: bool,

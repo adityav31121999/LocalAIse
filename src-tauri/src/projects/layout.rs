@@ -25,11 +25,15 @@ pub const SUMMARY_DIR: &str = "summary";
 /// Subfolder of `outputs/` holding deep-research reports.
 pub const DEEP_RESEARCH_DIR: &str = "deep-research";
 pub const DIARY_DIR: &str = "diary";
+/// Untrusted downloads (e.g. mail attachments). Reserved so the scanner,
+/// watcher and RAG never index inside it; the app never reads it back
+/// automatically — the user approves a file before it is moved to `data/`.
+pub const QUARANTINE_DIR: &str = "quarantine";
 pub const ACTIVITY_FILE: &str = "activity.log";
 
 /// Folder names the app manages. Users cannot create project folders with
 /// these names, and the knowledge base never reads inside them.
-pub const RESERVED_DIRS: [&str; 3] = [CHATS_DIR, DIARY_DIR, OUTPUTS_DIR];
+pub const RESERVED_DIRS: [&str; 4] = [CHATS_DIR, DIARY_DIR, OUTPUTS_DIR, QUARANTINE_DIR];
 
 /// How the assistant answers in this project's chat.
 ///
@@ -132,6 +136,21 @@ pub struct ProjectInference {
     pub provider_id: Option<String>,
 }
 
+/// Per-project MCP opt-in, stored in `project.json`. MCP servers are off
+/// unless the user enables them here; `.LocalAIse/mcp.json` is only the
+/// transport/config override for servers the project opted into.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProjectMcpSettings {
+    /// Master switch. False (the default for every pre-Phase-2 project)
+    /// means no MCP server is spawned for this project.
+    pub enabled: bool,
+    /// Server names (keys of `.LocalAIse/mcp.json`) this project allows.
+    pub servers: Vec<String>,
+    /// Allow servers that declare `requiresInternet`.
+    pub allow_network_servers: bool,
+}
+
 /// Contents of `<project>/project.json` - the manifest that manages the whole
 /// project directory.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -164,6 +183,9 @@ pub struct ProjectFile {
     /// Which inference backend this project may use.
     #[serde(default)]
     pub inference: ProjectInference,
+    /// MCP opt-in for this project. Absent in older manifests: disabled.
+    #[serde(default)]
+    pub mcp: ProjectMcpSettings,
 }
 
 impl ProjectFile {
@@ -180,6 +202,7 @@ impl ProjectFile {
             rag_paths: Vec::new(),
             chat_settings: ProjectChatSettings::default(),
             inference: ProjectInference::default(),
+            mcp: ProjectMcpSettings::default(),
         }
     }
 }
@@ -242,6 +265,12 @@ impl ProjectPaths {
         self.root.join(DIARY_DIR)
     }
 
+    /// Where untrusted downloads land: `<root>/quarantine/`. Reserved, so
+    /// nothing indexes it; files sit here until the user moves them.
+    pub fn quarantine_dir(&self) -> PathBuf {
+        self.root.join(QUARANTINE_DIR)
+    }
+
     /// Creates the folder structure the manifest describes, without touching
     /// anything that already exists. New and re-registered projects both call
     /// this, so an older project gains the structure on next open.
@@ -264,6 +293,7 @@ impl ProjectPaths {
         if diary_enabled && !folders.diary.is_empty() {
             std::fs::create_dir_all(self.root.join(&folders.diary))?;
         }
+        std::fs::create_dir_all(self.quarantine_dir())?;
         Ok(())
     }
 
@@ -299,6 +329,22 @@ mod tests {
         let file: ProjectFile = serde_json::from_str(raw).unwrap();
         assert_eq!(file.inference.mode, InferenceMode::Local);
         assert_eq!(file.inference.provider_id, None);
+    }
+
+    #[test]
+    fn quarantine_is_reserved() {
+        assert!(RESERVED_DIRS.contains(&QUARANTINE_DIR));
+        let paths = ProjectPaths::new("/tmp/proj");
+        assert_eq!(paths.quarantine_dir(), Path::new("/tmp/proj").join("quarantine"));
+    }
+
+    #[test]
+    fn a_manifest_without_mcp_settings_means_disabled() {
+        let raw = r#"{"id":"p","name":"P","template":"general"}"#;
+        let file: ProjectFile = serde_json::from_str(raw).unwrap();
+        assert!(!file.mcp.enabled);
+        assert!(file.mcp.servers.is_empty());
+        assert!(!file.mcp.allow_network_servers);
     }
 
     #[test]

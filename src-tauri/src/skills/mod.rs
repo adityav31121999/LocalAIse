@@ -17,9 +17,10 @@ use crate::tools::ToolResult;
 
 /// Skills compiled into the app so a fresh install has the defaults without
 /// depending on a resource path.
-const DEFAULT_SKILLS: &[&str] = &[include_str!(
-    "../../../resources/skills/notetaking-routine/SKILL.md"
-)];
+const DEFAULT_SKILLS: &[&str] = &[
+    include_str!("../../../resources/skills/notetaking-routine/SKILL.md"),
+    include_str!("../../../resources/skills/gmail-jobs/SKILL.md"),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skill {
@@ -100,17 +101,42 @@ pub fn parse(raw: &str) -> Option<Skill> {
     let mut extensions = Vec::new();
     let mut mcp_servers = Vec::new();
 
+    // Block lists (`key:\n  - item`) as well as inline (`key: a, b` / `[a]`).
+    let mut list_key: Option<&str> = None;
     for line in head.lines() {
+        let trimmed = line.trim();
+        if let Some(item) = trimmed.strip_prefix("- ") {
+            let item = item.trim().trim_matches(['"', '\'']);
+            match list_key {
+                Some("extensions") => extensions.push(item.to_string()),
+                Some("mcp_servers") => mcp_servers.push(item.to_string()),
+                _ => {}
+            }
+            continue;
+        }
         let Some((key, value)) = line.split_once(':') else {
+            list_key = None;
             continue;
         };
         let value = value.trim();
         match key.trim() {
-            "name" => name = value.trim_matches('"').to_string(),
-            "description" => description = value.trim_matches('"').to_string(),
-            "extensions" => extensions = split_list(value),
-            "mcp_servers" | "mcpServers" => mcp_servers = split_list(value),
-            _ => {}
+            "name" => {
+                name = value.trim_matches('"').to_string();
+                list_key = None;
+            }
+            "description" => {
+                description = value.trim_matches('"').to_string();
+                list_key = None;
+            }
+            "extensions" => {
+                extensions = split_list(value);
+                list_key = Some("extensions");
+            }
+            "mcp_servers" | "mcpServers" => {
+                mcp_servers = split_list(value);
+                list_key = Some("mcp_servers");
+            }
+            _ => list_key = None,
         }
     }
 
@@ -150,8 +176,8 @@ impl LoadSkillTool {
 impl ToolDefinition for LoadSkillTool {
     fn meta(&self) -> ToolMeta {
         ToolMeta {
-            id: "load_skill",
-            description: "Loads the full playbook of one skill by name. The system prompt lists each skill's name and one-line description; call this before doing a task a skill covers.",
+            id: "load_skill".into(),
+            description: "Loads the full playbook of one skill by name. The system prompt lists each skill's name and one-line description; call this before doing a task a skill covers.".into(),
             parameters_schema: json!({
                 "type": "object",
                 "properties": {

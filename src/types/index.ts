@@ -24,6 +24,15 @@ export interface ProjectInference {
   providerId: string | null;
 }
 
+/** Per-project MCP opt-in (`project.json` → `mcp`). Off unless enabled here. */
+export interface ProjectMcpSettings {
+  enabled: boolean;
+  /** Server names allowed for this project (keys of `.LocalAIse/mcp.json`). */
+  servers: string[];
+  /** Allow servers that declare `requiresInternet`. */
+  allowNetworkServers: boolean;
+}
+
 /** One configured OpenAI-compatible provider. The key itself never reaches the UI. */
 export interface ApiProvider {
   id: string;

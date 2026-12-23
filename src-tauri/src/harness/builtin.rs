@@ -38,8 +38,8 @@ struct ReadFileTool;
 impl ToolDefinition for ReadFileTool {
     fn meta(&self) -> ToolMeta {
         ToolMeta {
-            id: "read_file",
-            description: "Reads one file of the project and returns its text. Pass `path` as a plain path relative to the project root, e.g. \"data/notes.md\" — never with a leading @.",
+            id: "read_file".into(),
+            description: "Reads one file of the project and returns its text. Pass `path` as a plain path relative to the project root, e.g. \"data/notes.md\" — never with a leading @.".into(),
             parameters_schema: json!({
                 "type": "object",
                 "properties": {
@@ -67,8 +67,8 @@ struct ListFilesTool;
 impl ToolDefinition for ListFilesTool {
     fn meta(&self) -> ToolMeta {
         ToolMeta {
-            id: "list_files",
-            description: "Lists the files of a folder of the project, one per line, so an empty subdir lists the project root itself. Pass `subdir` as a plain relative folder name like \"outputs\", never with a leading @.",
+            id: "list_files".into(),
+            description: "Lists the files of a folder of the project, one per line, so an empty subdir lists the project root itself. Pass `subdir` as a plain relative folder name like \"outputs\", never with a leading @.".into(),
             parameters_schema: json!({
                 "type": "object",
                 "properties": {
@@ -95,8 +95,8 @@ struct WriteFileTool;
 impl ToolDefinition for WriteFileTool {
     fn meta(&self) -> ToolMeta {
         ToolMeta {
-            id: "write_file",
-            description: "Creates or overwrites one file of the project. If the file already exists at the given path it is written exactly there (e.g. \"diary/2026-11-07.md\"); brand-new files are saved inside the outputs/ folder (\"file.txt\" writes outputs/file.txt). Pass `path` relative to the project root — never with a leading @. Only use it when the user asked for something to be written.",
+            id: "write_file".into(),
+            description: "Creates or overwrites one file of the project. If the file already exists at the given path it is written exactly there (e.g. \"diary/2026-11-07.md\"); brand-new files are saved inside the outputs/ folder (\"file.txt\" writes outputs/file.txt). Pass `path` relative to the project root — never with a leading @. Only use it when the user asked for something to be written.".into(),
             parameters_schema: json!({
                 "type": "object",
                 "properties": {
@@ -129,8 +129,8 @@ struct AppendFileTool;
 impl ToolDefinition for AppendFileTool {
     fn meta(&self) -> ToolMeta {
         ToolMeta {
-            id: "append_file",
-            description: "Appends text to the end of an existing file (creates it under outputs/ if it does not exist yet). A file that already exists at the given path is appended exactly there (e.g. \"diary/2026-11-07.md\" — no copy under outputs/). Use this when the user asks to add or append text to a file.",
+            id: "append_file".into(),
+            description: "Appends text to the end of an existing file (creates it under outputs/ if it does not exist yet). A file that already exists at the given path is appended exactly there (e.g. \"diary/2026-11-07.md\" — no copy under outputs/). Use this when the user asks to add or append text to a file.".into(),
             parameters_schema: json!({
                 "type": "object",
                 "properties": {
@@ -163,8 +163,8 @@ struct SearchLocalTool;
 impl ToolDefinition for SearchLocalTool {
     fn meta(&self) -> ToolMeta {
         ToolMeta {
-            id: "search_local",
-            description: "Searches the project's indexed documents and returns matching passages.",
+            id: "search_local".into(),
+            description: "Searches the project's indexed documents and returns matching passages.".into(),
             parameters_schema: json!({
                 "type": "object",
                 "properties": {
@@ -192,8 +192,8 @@ struct SearchDiaryTool;
 impl ToolDefinition for SearchDiaryTool {
     fn meta(&self) -> ToolMeta {
         ToolMeta {
-            id: "search_diary",
-            description: "Searches the user's personal diary pages and returns matching snippets.",
+            id: "search_diary".into(),
+            description: "Searches the user's personal diary pages and returns matching snippets.".into(),
             parameters_schema: json!({
                 "type": "object",
                 "properties": {
@@ -221,8 +221,8 @@ struct ListEventsTool;
 impl ToolDefinition for ListEventsTool {
     fn meta(&self) -> ToolMeta {
         ToolMeta {
-            id: "list_events",
-            description: "Lists the user's upcoming calendar events.",
+            id: "list_events".into(),
+            description: "Lists the user's upcoming calendar events.".into(),
             parameters_schema: json!({
                 "type": "object",
                 "properties": {}
@@ -243,8 +243,8 @@ struct WebSearchTool;
 impl ToolDefinition for WebSearchTool {
     fn meta(&self) -> ToolMeta {
         ToolMeta {
-            id: "web_search",
-            description: "Searches the public web; use when the project's own sources cannot answer the question.",
+            id: "web_search".into(),
+            description: "Searches the public web; use when the project's own sources cannot answer the question.".into(),
             parameters_schema: json!({
                 "type": "object",
                 "properties": {
@@ -272,8 +272,8 @@ struct WebFetchTool;
 impl ToolDefinition for WebFetchTool {
     fn meta(&self) -> ToolMeta {
         ToolMeta {
-            id: "web_fetch",
-            description: "Reads one web page and returns its text.",
+            id: "web_fetch".into(),
+            description: "Reads one web page and returns its text.".into(),
             parameters_schema: json!({
                 "type": "object",
                 "properties": {

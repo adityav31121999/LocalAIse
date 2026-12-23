@@ -245,7 +245,7 @@ fn register(
     // An existing manifest keeps its layout, diary setting and RAG scope; a
     // fresh folder gets the defaults. The inference choice is preserved the
     // same way, so reopening a folder never silently switches it back.
-    let (folders, diary_enabled, rag_paths, inference) = on_disk
+    let (folders, diary_enabled, rag_paths, inference, mcp_settings) = on_disk
         .as_ref()
         .map(|file: &ProjectFile| {
             (
@@ -253,6 +253,7 @@ fn register(
                 file.diary_enabled,
                 file.rag_paths.clone(),
                 file.inference.clone(),
+                file.mcp.clone(),
             )
         })
         .unwrap_or((
@@ -260,6 +261,7 @@ fn register(
             false,
             Vec::new(),
             ProjectInference::default(),
+            crate::projects::layout::ProjectMcpSettings::default(),
         ));
 
     paths.write(&ProjectFile {
@@ -274,6 +276,7 @@ fn register(
         rag_paths: rag_paths.clone(),
         chat_settings: ProjectChatSettings::default(),
         inference: inference.clone(),
+        mcp: mcp_settings,
     })?;
     paths.ensure_structure(&folders, diary_enabled)?;
 

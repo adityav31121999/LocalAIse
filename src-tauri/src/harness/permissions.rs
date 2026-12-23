@@ -123,10 +123,10 @@ impl PermissionPolicy {
         let is_doom_loop = repeat_count >= DOOM_LOOP_THRESHOLD;
 
         // Explicit project or agent deny always wins.
-        if let Some(&PermissionState::Deny) = self.project_overrides.get(meta.id) {
+        if let Some(&PermissionState::Deny) = self.project_overrides.get(&*meta.id) {
             return (PermissionState::Deny, is_doom_loop);
         }
-        if let Some(&PermissionState::Deny) = self.agent_overrides.get(meta.id) {
+        if let Some(&PermissionState::Deny) = self.agent_overrides.get(&*meta.id) {
             return (PermissionState::Deny, is_doom_loop);
         }
 
@@ -135,15 +135,15 @@ impl PermissionPolicy {
         }
 
         if let Ok(set) = self.session_allow_always.lock() {
-            if set.contains(meta.id) {
+            if set.contains(&*meta.id) {
                 return (PermissionState::Allow, false);
             }
         }
 
-        if let Some(&state) = self.agent_overrides.get(meta.id) {
+        if let Some(&state) = self.agent_overrides.get(&*meta.id) {
             return (state, false);
         }
-        if let Some(&state) = self.project_overrides.get(meta.id) {
+        if let Some(&state) = self.project_overrides.get(&*meta.id) {
             return (state, false);
         }
 
@@ -257,7 +257,7 @@ impl PermissionGate for InteractivePermissionGate {
                         Ok(())
                     }
                     ApprovalDecision::ApproveAlways => {
-                        self.policy.allow_always(meta.id);
+                        self.policy.allow_always(&meta.id);
                         confirm::record_approved(&meta.action_kind, &summary);
                         Ok(())
                     }
@@ -298,8 +298,8 @@ mod tests {
 
     fn meta_for(id: &'static str, kind: ActionKind) -> ToolMeta {
         ToolMeta {
-            id,
-            description: "",
+            id: id.into(),
+            description: "".into(),
             parameters_schema: json!({"type": "object"}),
             action_kind: kind,
             requires_internet: false,

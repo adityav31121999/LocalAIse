@@ -1,6 +1,9 @@
 # Dependencies
 /node_modules/
-/resources/
+/resources/*
+# Bundled skills are compiled in (include_str!) — they must be versioned.
+!/resources/skills/
+!/resources/skills/**
 /src-tauri/bundle-llama/*
 !/src-tauri/bundle-llama/.gitkeep
 /docs/
@@ -30,6 +33,8 @@
 
 # Local environment and secrets
 .env
+# Per-project MCP config holds account emails/hosts; only the example is versioned.
+**/.LocalAIse/mcp.json
 .env.*
 !.env.example
 !.env.sample

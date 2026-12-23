@@ -58,7 +58,7 @@ impl ToolRegistry {
                     return false;
                 }
                 match allowlist {
-                    Some(allowed) => allowed.contains(&meta.id),
+                    Some(allowed) => allowed.contains(&meta.id.as_ref()),
                     None => true,
                 }
             })
@@ -82,7 +82,7 @@ impl ToolRegistry {
                     return false;
                 }
                 match allowlist {
-                    Some(allowed) => allowed.contains(&meta.id),
+                    Some(allowed) => allowed.contains(&meta.id.as_ref()),
                     None => true,
                 }
             })
@@ -128,13 +128,15 @@ impl ToolRegistry {
                 }
                 if meta.id != "tool_search" {
                     if let Some(allowed) = allowlist {
-                        if !allowed.contains(&meta.id) {
+                        if !allowed.contains(&meta.id.as_ref()) {
                             return false;
                         }
                     }
                 }
                 match &unlocked_set {
-                    Some(set) => CORE_DEFERRED_TOOLS.contains(&meta.id) || set.contains(meta.id),
+                    Some(set) => {
+                        CORE_DEFERRED_TOOLS.contains(&meta.id.as_ref()) || set.contains(&*meta.id)
+                    }
                     None => true,
                 }
             })

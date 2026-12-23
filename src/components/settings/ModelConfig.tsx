@@ -12,6 +12,7 @@ import { ModelsPanel } from "../models/ModelsPanel";
 import { InferenceSettings } from "./InferenceSettings";
 import { HardwareSettings } from "./HardwareSettings";
 import { ProviderSettings } from "./ProviderSettings";
+import { McpSettings } from "./McpSettings";
 
 type SettingsTab = "inference" | "hardware" | "backend";
 
@@ -52,7 +53,12 @@ export function ModelConfig() {
             <div className="model-config__runtime-panel">
               {tab === "inference" && <InferenceSettings />}
               {tab === "hardware" && <HardwareSettings />}
-              {tab === "backend" && <ProviderSettings />}
+              {tab === "backend" && (
+                <>
+                  <ProviderSettings />
+                  <McpSettings />
+                </>
+              )}
             </div>
           </RuntimeConfigProvider>
         </div>

@@ -52,8 +52,8 @@ impl ToolSearchTool {
 impl ToolDefinition for ToolSearchTool {
     fn meta(&self) -> ToolMeta {
         ToolMeta {
-            id: "tool_search",
-            description: "Searches available tools by keyword and unlocks matching tools for the remainder of this session.",
+            id: "tool_search".into(),
+            description: "Searches available tools by keyword and unlocks matching tools for the remainder of this session.".into(),
             parameters_schema: json!({
                 "type": "object",
                 "properties": {

@@ -1,0 +1,22 @@
+{
+  "servers": {
+    "mail": {
+      "command": "py",
+      "args": ["-3", "D:/LocalAIse/mcp-servers/mail/server.py"],
+      "requiresInternet": true,
+      "env": {
+        "MAIL_HOST": "imap.gmail.com",
+        "MAIL_PORT": "993",
+        "MAIL_USER": "friend@gmail.com",
+        "MAIL_PASSWORD": "keychain:gmail-imap-password"
+      },
+      "readOnlyTools": ["mail_search", "mail_get_thread"],
+      "toolKinds": {
+        "mail_search": "read",
+        "mail_get_thread": "read",
+        "mail_create_draft": "create",
+        "mail_download_attachment": "modify"
+      }
+    }
+  }
+}

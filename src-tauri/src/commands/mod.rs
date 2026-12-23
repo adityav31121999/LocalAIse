@@ -8,6 +8,7 @@ pub mod activity;
 pub mod chat;
 pub mod files;
 pub mod gpu;
+pub mod mcp;
 pub mod models;
 pub mod personal;
 pub mod planner;

@@ -1,0 +1,6 @@
+[project]
+name = "localaise-mail-mcp"
+version = "0.1.0"
+description = "Read, search, draft, and quarantine email attachments over IMAP for LocalAIse"
+requires-python = ">=3.10"
+dependencies = []

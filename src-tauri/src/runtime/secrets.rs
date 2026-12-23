@@ -20,36 +20,58 @@ fn account(provider_id: &str) -> String {
     format!("provider:{provider_id}")
 }
 
+/// Stores a secret under its raw account name (e.g. `gmail-imap-password`).
+/// This is the generic form MCP `keychain:` references resolve through;
+/// provider API keys go through the `provider:<id>`-namespaced wrappers.
+pub fn set_secret(name: &str, value: &str) -> AppResult<()> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Err(AppError::msg("the secret is empty"));
+    }
+    entry(name)?
+        .set_password(value)
+        .map_err(|error| AppError::msg(format!("could not save the secret: {error}")))
+}
+
+/// Reads a secret by raw account name. `Ok(None)` means nothing stored yet.
+pub fn get_secret(name: &str) -> AppResult<Option<String>> {
+    match entry(name)?.get_password() {
+        Ok(secret) => Ok(Some(secret)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(error) => Err(AppError::msg(format!(
+            "could not read the secret from the system keychain: {error}"
+        ))),
+    }
+}
+
+/// Removes a secret by raw account name. Missing entries are not an error.
+pub fn delete_secret(name: &str) -> AppResult<()> {
+    match entry(name)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(error) => Err(AppError::msg(format!(
+            "could not delete the secret: {error}"
+        ))),
+    }
+}
+
+/// True when a generic secret is stored, without handing it back.
+pub fn has_secret(name: &str) -> bool {
+    matches!(get_secret(name), Ok(Some(_)))
+}
+
 /// Stores (or replaces) one provider's API key.
 pub fn set_api_key(provider_id: &str, key: &str) -> AppResult<()> {
-    let key = key.trim();
-    if key.is_empty() {
-        return Err(AppError::msg("the API key is empty"));
-    }
-    entry(&account(provider_id))?
-        .set_password(key)
-        .map_err(|error| AppError::msg(format!("could not save the API key: {error}")))
+    set_secret(&account(provider_id), key)
 }
 
 /// Reads one provider's API key. `Ok(None)` means nothing was stored yet.
 pub fn get_api_key(provider_id: &str) -> AppResult<Option<String>> {
-    match entry(&account(provider_id))?.get_password() {
-        Ok(secret) => Ok(Some(secret)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(error) => Err(AppError::msg(format!(
-            "could not read the API key from the system keychain: {error}"
-        ))),
-    }
+    get_secret(&account(provider_id))
 }
 
 /// Removes one provider's API key. Missing entries are not an error.
 pub fn delete_api_key(provider_id: &str) -> AppResult<()> {
-    match entry(&account(provider_id))?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(error) => Err(AppError::msg(format!(
-            "could not delete the API key: {error}"
-        ))),
-    }
+    delete_secret(&account(provider_id))
 }
 
 /// True when a key is stored, without handing the key itself around.

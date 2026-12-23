@@ -23,7 +23,7 @@ pub const TOOL_IDS: [&str; 4] = [
     "planner_upsert_job",
 ];
 
-fn db_error(tool: &'static str, error: impl std::fmt::Display) -> ToolResult {
+fn db_error(tool: impl Into<String>, error: impl std::fmt::Display) -> ToolResult {
     ToolResult::err(tool, format!("planner: {error}"))
 }
 
@@ -33,8 +33,8 @@ pub struct TodaySummaryTool;
 impl ToolDefinition for TodaySummaryTool {
     fn meta(&self) -> ToolMeta {
         ToolMeta {
-            id: "planner_today_summary",
-            description: "Returns today's active routines, their logged status, due reminders and job follow-ups. Use it for a morning briefing or any question about the day's plan.",
+            id: "planner_today_summary".into(),
+            description: "Returns today's active routines, their logged status, due reminders and job follow-ups. Use it for a morning briefing or any question about the day's plan.".into(),
             parameters_schema: json!({ "type": "object", "properties": {} }),
             action_kind: ActionKind::Read,
             requires_internet: false,
@@ -63,8 +63,8 @@ pub struct LogRoutineTool;
 impl ToolDefinition for LogRoutineTool {
     fn meta(&self) -> ToolMeta {
         ToolMeta {
-            id: "planner_log_routine",
-            description: "Records how one routine went today (or on a given date): done, skipped or partial, with an optional note.",
+            id: "planner_log_routine".into(),
+            description: "Records how one routine went today (or on a given date): done, skipped or partial, with an optional note.".into(),
             parameters_schema: json!({
                 "type": "object",
                 "properties": {
@@ -110,8 +110,8 @@ pub struct AddReminderTool;
 impl ToolDefinition for AddReminderTool {
     fn meta(&self) -> ToolMeta {
         ToolMeta {
-            id: "planner_add_reminder",
-            description: "Adds a reminder with a due time (ISO-8601, e.g. 2026-12-22T18:00:00Z). The desktop app notifies when it is due.",
+            id: "planner_add_reminder".into(),
+            description: "Adds a reminder with a due time (ISO-8601, e.g. 2026-12-22T18:00:00Z). The desktop app notifies when it is due.".into(),
             parameters_schema: json!({
                 "type": "object",
                 "properties": {
@@ -152,8 +152,8 @@ pub struct UpsertJobTool;
 impl ToolDefinition for UpsertJobTool {
     fn meta(&self) -> ToolMeta {
         ToolMeta {
-            id: "planner_upsert_job",
-            description: "Creates or updates one job application in the tracker (company, role, status, follow-up date, notes). Omit id to create.",
+            id: "planner_upsert_job".into(),
+            description: "Creates or updates one job application in the tracker (company, role, status, follow-up date, notes). Omit id to create.".into(),
             parameters_schema: json!({
                 "type": "object",
                 "properties": {
@@ -243,8 +243,8 @@ pub struct DiaryReadDateTool;
 impl ToolDefinition for DiaryReadDateTool {
     fn meta(&self) -> ToolMeta {
         ToolMeta {
-            id: "diary_read_date",
-            description: "Reads the diary page for one date (YYYY-MM-DD). On an API backend it reads only the project's own diary/, never the personal one.",
+            id: "diary_read_date".into(),
+            description: "Reads the diary page for one date (YYYY-MM-DD). On an API backend it reads only the project's own diary/, never the personal one.".into(),
             parameters_schema: json!({
                 "type": "object",
                 "properties": { "date": { "type": "string", "description": "YYYY-MM-DD" } },
@@ -281,8 +281,8 @@ pub struct DiaryAppendTool;
 impl ToolDefinition for DiaryAppendTool {
     fn meta(&self) -> ToolMeta {
         ToolMeta {
-            id: "diary_append",
-            description: "Appends text to the diary page for one date (YYYY-MM-DD). On an API backend it writes only the project's own diary/, never the personal one.",
+            id: "diary_append".into(),
+            description: "Appends text to the diary page for one date (YYYY-MM-DD). On an API backend it writes only the project's own diary/, never the personal one.".into(),
             parameters_schema: json!({
                 "type": "object",
                 "properties": {

@@ -19,8 +19,8 @@ pub struct DelegateTaskTool;
 impl ToolDefinition for DelegateTaskTool {
     fn meta(&self) -> ToolMeta {
         ToolMeta {
-            id: "delegate_task",
-            description: "Delegates a focused subtask to a specialized child agent profile (e.g. \"planner\", \"researcher\", \"coder\") and returns its final summary.",
+            id: "delegate_task".into(),
+            description: "Delegates a focused subtask to a specialized child agent profile (e.g. \"planner\", \"researcher\", \"coder\") and returns its final summary.".into(),
             parameters_schema: json!({
                 "type": "object",
                 "properties": {

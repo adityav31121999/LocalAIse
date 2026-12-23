@@ -274,7 +274,11 @@ pub async fn run_with_depth(
     // overrides. Only the summary reaches the prompt; the tool expands one.
     let skills = Arc::new(crate::skills::SkillRegistry::for_project(project_root));
     registry.register(Arc::new(crate::skills::LoadSkillTool::new(skills)));
-    mcp::register_project_mcp_tools(project_root, internet_enabled, &mut registry).await;
+    let mcp_settings = crate::projects::layout::ProjectPaths::new(project_root)
+        .read()
+        .map(|file| file.mcp)
+        .unwrap_or_default();
+    mcp::register_project_mcp_tools(project_root, internet_enabled, &mcp_settings, &mut registry).await;
     let unlocked_tools = registry.enable_deferred_search(internet_enabled, allowlist_refs.as_deref());
 
     let gate = Arc::new(InteractivePermissionGate::new(

@@ -54,6 +54,9 @@ pub struct AppState {
     /// Recently scanned model inventory. GGUF header reads are expensive and
     /// the inventory only needs refreshing periodically or after mutations.
     pub model_inventory: Mutex<Option<(Instant, Vec<models::registry::ModelGroup>)>>,
+    /// Persistent MCP stdio children, shared with `harness::mcp`'s global
+    /// pool; stopped on `RunEvent::Exit`.
+    pub mcp_pool: std::sync::Arc<harness::mcp::McpPool>,
 }
 
 impl AppState {
@@ -156,6 +159,7 @@ pub fn run() {
                 supervisor: Mutex::new(Supervisor::new()),
                 capabilities: Mutex::new(CapabilityCache::default()),
                 model_inventory: Mutex::new(None),
+                mcp_pool: harness::mcp::McpPool::global(),
             });
 
             // Initialize updater: load state, spawn background checker
@@ -279,6 +283,13 @@ pub fn run() {
             commands::planner::planner_list_jobs,
             commands::planner::planner_upsert_job,
             commands::planner::planner_delete_job,
+            commands::mcp::list_mcp_servers,
+            commands::mcp::mcp_status,
+            commands::mcp::restart_mcp_server,
+            commands::mcp::save_secret,
+            commands::mcp::secret_status,
+            commands::mcp::get_mcp_settings,
+            commands::mcp::set_mcp_settings,
             commands::activity::list_activity,
             #[cfg(windows)]
             updater::commands::check_now,
@@ -353,6 +364,9 @@ fn on_event(app: &AppHandle, event: tauri::RunEvent) {
             if let Ok(mut supervisor) = state.supervisor.lock() {
                 supervisor.stop();
             }
+            // Pooled MCP children must not outlive the app.
+            let pool = std::sync::Arc::clone(&state.mcp_pool);
+            tauri::async_runtime::block_on(pool.shutdown());
         }
     }
 }
