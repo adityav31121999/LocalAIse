@@ -56,6 +56,47 @@ export async function testApiProvider(providerId: string): Promise<string> {
   return invoke<string>("test_api_provider", { providerId });
 }
 
+/** Tests the unsaved form values. A blank key keeps the stored key for `config.id`. */
+export async function testApiProviderConfig(
+  config: ProviderDraft,
+  apiKey?: string,
+): Promise<string> {
+  if (!isTauri) {
+    await delay(200);
+    return `ok (mock, ${config.model || "model"})`;
+  }
+  return invoke<string>("test_api_provider_config", {
+    config,
+    apiKey: apiKey?.trim() ? apiKey : null,
+  });
+}
+
+/** Removes the stored key but keeps the provider entry. */
+export async function clearApiProviderKey(providerId: string): Promise<void> {
+  if (!isTauri) {
+    mockProviders = mockProviders.map((provider) =>
+      provider.id === providerId ? { ...provider, hasKey: false } : provider,
+    );
+    return;
+  }
+  await invoke<void>("clear_api_provider_key", { providerId });
+}
+
+/** Lists the models the provider serves (GET /v1/models). */
+export async function listApiProviderModels(
+  config: ProviderDraft,
+  apiKey?: string,
+): Promise<string[]> {
+  if (!isTauri) {
+    await delay(200);
+    return ["mock-model-small", "mock-model-large"];
+  }
+  return invoke<string[]>("list_api_provider_models", {
+    config,
+    apiKey: apiKey?.trim() ? apiKey : null,
+  });
+}
+
 export async function providerKeyStatus(providerId: string): Promise<boolean> {
   if (!isTauri) {
     return mockProviders.some((provider) => provider.id === providerId && provider.hasKey);

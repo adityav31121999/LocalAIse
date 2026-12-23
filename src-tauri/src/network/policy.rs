@@ -187,6 +187,39 @@ pub fn check_inference_endpoint(url: &str, allow_private_ip: bool) -> AppResult<
     Ok(u)
 }
 
+/// Same as `check_inference_endpoint`, plus rejects hostnames that resolve to
+/// blocked addresses. A public-looking name can still point at loopback,
+/// RFC1918 or the cloud metadata service, so the resolved addresses are checked
+/// too. Loopback is allowed (a local OpenAI-compatible server); RFC1918 is
+/// allowed only when the user opted in for a LAN server.
+pub async fn check_inference_endpoint_resolved(url: &str, allow_private_ip: bool) -> AppResult<()> {
+    let u = check_inference_endpoint(url, allow_private_ip)?;
+    if let Some(Host::Domain(d)) = u.host() {
+        let port = u.port_or_known_default().unwrap_or(443);
+        let addrs = tokio::net::lookup_host((d, port))
+            .await
+            .map_err(|e| AppError::msg(format!("DNS lookup failed for {d}: {e}")))?;
+        for addr in addrs {
+            let ip = addr.ip();
+            if ip.is_loopback() {
+                continue;
+            }
+            let permitted_private = allow_private_ip && is_private_ip(ip);
+            if ip_blocked(ip) && !permitted_private {
+                return Err(AppError::msg(format!("{d} resolves to a blocked address.")));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_private_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_private(),
+        IpAddr::V6(v6) => is_private_v6(v6),
+    }
+}
+
 fn is_private_v6(ip: Ipv6Addr) -> bool {
     (ip.segments()[0] & 0xfe00) == 0xfc00 // unique local fc00::/7
 }
@@ -213,5 +246,15 @@ mod inference_tests {
     fn credentials_in_the_url_are_refused() {
         assert!(check_inference_endpoint("https://user:pass@api.example.com", false).is_err());
         assert!(check_inference_endpoint("file:///etc/passwd", false).is_err());
+    }
+
+    #[test]
+    fn only_rfc1918_counts_as_permitted_private() {
+        assert!(is_private_ip("192.168.1.10".parse().unwrap()));
+        assert!(is_private_ip("10.0.0.5".parse().unwrap()));
+        assert!(is_private_ip("fd00::1".parse().unwrap()));
+        assert!(!is_private_ip("169.254.169.254".parse().unwrap()));
+        assert!(!is_private_ip("127.0.0.1".parse().unwrap()));
+        assert!(!is_private_ip("8.8.8.8".parse().unwrap()));
     }
 }

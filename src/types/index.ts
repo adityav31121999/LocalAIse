@@ -41,6 +41,9 @@ export interface ApiProvider {
   model: string;
   allowPrivateIp: boolean;
   useMaxCompletionTokens: boolean;
+  /** Price per 1M tokens, used by research cost budgets. 0 when unset. */
+  inputCostPerM?: number;
+  outputCostPerM?: number;
   /** True when a key is stored in the OS keychain. */
   hasKey: boolean;
 }

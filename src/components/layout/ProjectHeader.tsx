@@ -193,7 +193,9 @@ export function ProjectHeader({
                   aria-label="Inference backend"
                 >
                   <option value="local">Local</option>
-                  <option value="api">API</option>
+                  <option value="api" disabled={providers.length === 0}>
+                    API
+                  </option>
                   <option value="local-only">Local only</option>
                 </select>
                 {project.inference.mode === "api" && (
@@ -216,6 +218,14 @@ export function ProjectHeader({
                     ))}
                   </select>
                 )}
+                {project.inference.mode === "api" &&
+                  (providers.length === 0 ? (
+                    <span className="crumb__menu-meta">
+                      No API provider configured. Open Settings → API Backend.
+                    </span>
+                  ) : !project.inference.providerId ? (
+                    <span className="crumb__menu-meta">Choose a provider for this project.</span>
+                  ) : null)}
               </div>
             </div>
           )}

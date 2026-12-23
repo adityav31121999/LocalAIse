@@ -5,10 +5,12 @@
 
 import { useEffect, useState } from "react";
 import {
+  clearApiProviderKey,
   deleteApiProvider,
+  listApiProviderModels,
   listApiProviders,
   saveApiProvider,
-  testApiProvider,
+  testApiProviderConfig,
 } from "../../api/providers";
 import type { ApiProvider } from "../../types";
 
@@ -19,6 +21,8 @@ interface Draft {
   model: string;
   allowPrivateIp: boolean;
   useMaxCompletionTokens: boolean;
+  inputCostPerM: number;
+  outputCostPerM: number;
 }
 
 const EMPTY: Draft = {
@@ -28,7 +32,16 @@ const EMPTY: Draft = {
   model: "",
   allowPrivateIp: false,
   useMaxCompletionTokens: false,
+  inputCostPerM: 0,
+  outputCostPerM: 0,
 };
+
+/** Common OpenAI-compatible endpoints; the user can still type anything. */
+const PRESETS: { label: string; baseUrl: string; model: string }[] = [
+  { label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4.1-mini" },
+  { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini" },
+  { label: "LM Studio (local)", baseUrl: "http://127.0.0.1:1234/v1", model: "local-model" },
+];
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -41,6 +54,7 @@ export function ProviderSettings() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
 
   const reload = async () => {
     try {
@@ -64,8 +78,11 @@ export function ProviderSettings() {
       model: provider.model,
       allowPrivateIp: provider.allowPrivateIp,
       useMaxCompletionTokens: provider.useMaxCompletionTokens,
+      inputCostPerM: provider.inputCostPerM ?? 0,
+      outputCostPerM: provider.outputCostPerM ?? 0,
     });
     setApiKey("");
+    setAvailableModels([]);
     setStatus(null);
     setError(null);
   };
@@ -88,16 +105,42 @@ export function ProviderSettings() {
   };
 
   const test = async () => {
-    if (!draft.id) {
-      setError("Save the provider first, then test it.");
-      return;
-    }
     setBusy(true);
     setError(null);
     setStatus(null);
     try {
-      const answer = await testApiProvider(draft.id);
+      const answer = await testApiProviderConfig(draft, apiKey || undefined);
       setStatus(`Connection OK: ${answer}`);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const fetchModels = async () => {
+    setBusy(true);
+    setError(null);
+    setStatus(null);
+    try {
+      const models = await listApiProviderModels(draft, apiKey || undefined);
+      setAvailableModels(models);
+      if (!draft.model && models[0]) patch({ model: models[0] });
+      setStatus(`Found ${models.length} model${models.length === 1 ? "" : "s"}.`);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clearKey = async (id: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await clearApiProviderKey(id);
+      await reload();
+      setStatus("Stored key removed.");
     } catch (e) {
       setError(message(e));
     } finally {
@@ -131,6 +174,26 @@ export function ProviderSettings() {
           project set to <strong>Local only</strong> can never use it.
         </p>
 
+        <div className="field__actions">
+          {PRESETS.map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => {
+                setAvailableModels([]);
+                patch({
+                  label: draft.label || preset.label,
+                  baseUrl: preset.baseUrl,
+                  model: preset.model,
+                });
+              }}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+
         <div className="field__row">
           <label>
             Label
@@ -160,10 +223,33 @@ export function ProviderSettings() {
               className="text-input"
               value={draft.model}
               placeholder="gpt-4.1-mini"
+              list="api-provider-models"
               onChange={(e) => patch({ model: e.target.value })}
             />
           </label>
+          {availableModels.length > 0 && (
+            <label>
+              Available models
+              <select
+                className="text-input"
+                value={availableModels.includes(draft.model) ? draft.model : ""}
+                onChange={(e) => e.target.value && patch({ model: e.target.value })}
+              >
+                <option value="">Choose a model…</option>
+                {availableModels.map((model) => (
+                  <option key={model} value={model}>
+                    {model}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
+        <datalist id="api-provider-models">
+          {availableModels.map((model) => (
+            <option key={model} value={model} />
+          ))}
+        </datalist>
         <div className="field__row">
           <label>
             API key {draft.id && "(leave blank to keep the stored key)"}
@@ -194,9 +280,37 @@ export function ProviderSettings() {
           <span>Send the token cap as max_completion_tokens (reasoning models)</span>
         </label>
 
+        <div className="field__row">
+          <label>
+            Input price / 1M tokens (USD, optional)
+            <input
+              className="text-input"
+              type="number"
+              min={0}
+              step={0.01}
+              value={draft.inputCostPerM}
+              onChange={(e) => patch({ inputCostPerM: Number(e.target.value) || 0 })}
+            />
+          </label>
+          <label>
+            Output price / 1M tokens (USD, optional)
+            <input
+              className="text-input"
+              type="number"
+              min={0}
+              step={0.01}
+              value={draft.outputCostPerM}
+              onChange={(e) => patch({ outputCostPerM: Number(e.target.value) || 0 })}
+            />
+          </label>
+        </div>
+
         <div className="field__actions">
           <button type="button" className="btn btn--primary" onClick={save} disabled={busy}>
             Save provider
+          </button>
+          <button type="button" className="btn btn--secondary" onClick={fetchModels} disabled={busy}>
+            Fetch models
           </button>
           <button type="button" className="btn btn--secondary" onClick={test} disabled={busy}>
             Test connection
@@ -222,6 +336,16 @@ export function ProviderSettings() {
               <button type="button" className="btn btn--ghost btn--sm" onClick={() => edit(provider)}>
                 Edit
               </button>
+              {provider.hasKey && (
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => void clearKey(provider.id)}
+                  disabled={busy}
+                >
+                  Clear key
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn--ghost btn--sm"

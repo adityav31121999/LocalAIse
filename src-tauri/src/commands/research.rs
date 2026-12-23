@@ -28,6 +28,7 @@ async fn resolve_target(
     record: &ProjectRecord,
 ) -> AppResult<(InferenceTarget, String)> {
     let target = crate::commands::runtime::resolve_inference(state, settings, record, None)?;
+    crate::commands::runtime::verify_inference_target(&target).await?;
     if let Err(error) = target.wait_ready().await {
         if let Ok(mut supervisor) = state.supervisor() {
             supervisor.mark_failed(error.to_string());
@@ -44,6 +45,16 @@ async fn resolve_target(
     };
     let label = target.model_label(&local_label);
     Ok((target, label))
+}
+
+/// A research LLM client bound to this turn's target, with the provider's
+/// prices when one is configured.
+fn llm_client(target: &InferenceTarget, model_label: String) -> RuntimeLlmClient {
+    let (input, output) = match target {
+        InferenceTarget::Remote(api) => (api.input_cost_per_m, api.output_cost_per_m),
+        InferenceTarget::Local(_) => (0.0, 0.0),
+    };
+    RuntimeLlmClient::new(target.endpoint(), model_label).with_costs(input, output)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -431,7 +442,6 @@ pub async fn run_deep_research(
     let (target, model_label) = resolve_target(&state, &settings, &record)
         .await
         .map_err(|e| e.to_string())?;
-    let endpoint = target.endpoint();
 
     let req = ResearchRequest {
         question,
@@ -446,7 +456,7 @@ pub async fn run_deep_research(
         record.internet_enabled,
     );
 
-    let llm = RuntimeLlmClient::new(endpoint, model_label);
+    let llm = llm_client(&target, model_label);
 
     let (tx, mut rx) = mpsc::channel::<crate::research::ResearchEvent>(64);
     let tx_err = tx.clone();
@@ -507,9 +517,8 @@ pub async fn plan_deep_research(
     let (target, model_label) = resolve_target(&state, &settings, &record)
         .await
         .map_err(|e| e.to_string())?;
-    let endpoint = target.endpoint();
 
-    let llm = RuntimeLlmClient::new(endpoint, model_label);
+    let llm = llm_client(&target, model_label);
     let allow_internet = matches!(mode, ResearchMode::Online) && record.internet_enabled;
     let (plan_record, _steps) = crate::research::roles::plan_research(&llm, &question, allow_internet).await;
     Ok(plan_record)

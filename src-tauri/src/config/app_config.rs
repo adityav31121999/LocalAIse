@@ -19,7 +19,7 @@ fn default_true() -> bool {
 ///
 /// The API key is not part of this record: it lives in the OS keychain under
 /// the provider's `id`, so `state.json` never holds a secret.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ApiProviderConfig {
     /// Stable id, also the keychain account (`provider:<id>`).
@@ -34,6 +34,10 @@ pub struct ApiProviderConfig {
     pub allow_private_ip: bool,
     /// Send the token cap as `max_completion_tokens` instead of `max_tokens`.
     pub use_max_completion_tokens: bool,
+    /// Optional price per 1M input tokens, for research cost accounting.
+    pub input_cost_per_m: f64,
+    /// Optional price per 1M output tokens, for research cost accounting.
+    pub output_cost_per_m: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

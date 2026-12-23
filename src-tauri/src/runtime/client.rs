@@ -73,6 +73,15 @@ impl Endpoint {
         }
     }
 
+    /// The model-list URL, with the same `/v1` tolerance as `chat_url`.
+    fn models_url(&self) -> String {
+        if self.base_url.ends_with("/v1") {
+            format!("{}/models", self.base_url)
+        } else {
+            format!("{}/v1/models", self.base_url)
+        }
+    }
+
     /// Splits a token cap into the two spellings providers use.
     fn max_tokens_fields(&self, limit: Option<u32>) -> (Option<u32>, Option<u32>) {
         if self.remote && self.use_max_completion_tokens {
@@ -210,8 +219,102 @@ fn mentions_stream_options(detail: &str) -> bool {
     lower.contains("stream_options") || lower.contains("include_usage")
 }
 
+/// One readable line for a failed request. OpenAI-compatible providers wrap
+/// the reason in `{"error":{"message": …}}`; anything else falls back to the
+/// raw body, with the status kept so 401/404/429 stay recognizable.
+fn error_detail(status: reqwest::StatusCode, body: &str) -> String {
+    let body = body.trim();
+    let message = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("error")
+                .and_then(|error| error.get("message"))
+                .and_then(|message| message.as_str())
+                .map(str::trim)
+                .filter(|message| !message.is_empty())
+                .map(str::to_string)
+        });
+    match message {
+        Some(message) => format!("{status}: {message}"),
+        None if body.is_empty() => status.to_string(),
+        None => format!("{status}: {body}"),
+    }
+}
+
+/// Approximate timings for a remote provider, which reports token usage but
+/// never llama-server's timing block. Wall-clock time covers the whole call
+/// (prompt + generation), so the speed is a lower bound, not a precise rate.
+fn remote_timings(started: std::time::Instant, usage: Option<Usage>) -> Timings {
+    let usage = usage.unwrap_or_default();
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let seconds = elapsed_ms / 1000.0;
+    Timings {
+        prompt_n: usage.prompt_tokens,
+        prompt_ms: 0.0,
+        predicted_n: usage.completion_tokens,
+        predicted_ms: elapsed_ms,
+        prompt_per_second: 0.0,
+        predicted_per_second: if seconds > 0.0 {
+            usage.completion_tokens as f64 / seconds
+        } else {
+            0.0
+        },
+    }
+}
+
 fn endpoint(serving: &Serving, path: &str) -> String {
     format!("http://127.0.0.1:{}{path}", serving.port)
+}
+
+/// Reads the model ids out of an OpenAI-compatible `/v1/models` answer.
+/// Entries are normally objects with an `id`; a bare string list is accepted
+/// too because some local servers return that.
+fn parse_model_ids(value: &serde_json::Value) -> Vec<String> {
+    value
+        .get("data")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            entry
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .or_else(|| entry.as_str())
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// Lists the models an OpenAI-compatible provider serves. Used by the
+/// settings page to fill the model picker instead of asking the user to type
+/// an exact model name.
+pub async fn list_models_at(endpoint: &Endpoint) -> AppResult<Vec<String>> {
+    let http = client_for(endpoint, Duration::from_secs(30))?;
+    let url = endpoint.models_url();
+    let response = http
+        .get(&url)
+        .bearer_auth(&endpoint.api_key)
+        .send()
+        .await
+        .map_err(|error| AppError::msg(format!("the provider did not answer {url}: {error}")))?;
+
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(AppError::ServerRejected(error_detail(status, &body)));
+    }
+    let value: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|error| AppError::ServerRejected(format!("could not read the model list: {error}")))?;
+    let mut ids = parse_model_ids(&value);
+    ids.sort();
+    ids.dedup();
+    if ids.is_empty() {
+        return Err(AppError::ServerRejected(
+            "the provider returned no models".to_string(),
+        ));
+    }
+    Ok(ids)
 }
 
 /// Waits until llama-server reports itself healthy, or gives up.
@@ -352,11 +455,7 @@ pub async fn complete_at(
         let detail = response.text().await.unwrap_or_default();
         let detail = detail.trim();
         log::error!("[client] complete_stream: server rejected: status={}, detail={}", status, detail);
-        return Err(AppError::ServerRejected(if detail.is_empty() {
-            status.to_string()
-        } else {
-            detail.to_string()
-        }));
+        return Err(AppError::ServerRejected(error_detail(status, detail)));
     }
 
     let parsed: ChatResponse = response
@@ -432,11 +531,7 @@ pub async fn complete_with_usage_at(
         let detail = response.text().await.unwrap_or_default();
         let detail = detail.trim();
         log::error!("[client] complete_stream: server rejected: status={}, detail={}", status, detail);
-        return Err(AppError::ServerRejected(if detail.is_empty() {
-            status.to_string()
-        } else {
-            detail.to_string()
-        }));
+        return Err(AppError::ServerRejected(error_detail(status, detail)));
     }
 
     let parsed: ChatResponse = response
@@ -538,16 +633,50 @@ struct StreamChoice {
     delta: StreamDelta,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct StreamDelta {
     content: Option<String>,
     /// llama-server exposes a model's reasoning trace here when thinking is on.
     reasoning_content: Option<String>,
     /// Some server builds spell the same field `reasoning`.
     reasoning: Option<String>,
+    /// Others (or an OpenAI-compatible provider) use `thinking`.
+    thinking: Option<String>,
+    /// OpenRouter-style reasoning parts: an array of `{type, text}` objects.
+    #[serde(default)]
+    reasoning_details: Vec<ReasoningDetail>,
     /// Tool calls the model asks for, streamed argument fragment by fragment.
     #[serde(default)]
     tool_calls: Vec<ToolCallDelta>,
+}
+
+#[derive(Deserialize, Default)]
+struct ReasoningDetail {
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    summary: Option<String>,
+}
+
+/// Pulls the reasoning text out of one delta, whichever spelling the provider
+/// uses. Fields are taken so `content` and `tool_calls` can still be read
+/// afterwards.
+fn take_reasoning(delta: &mut StreamDelta) -> Option<String> {
+    let direct = delta
+        .reasoning_content
+        .take()
+        .or_else(|| delta.reasoning.take())
+        .or_else(|| delta.thinking.take())
+        .filter(|text| !text.is_empty());
+    if direct.is_some() {
+        return direct;
+    }
+    let joined: String = delta
+        .reasoning_details
+        .drain(..)
+        .filter_map(|detail| detail.text.or(detail.summary))
+        .collect();
+    (!joined.is_empty()).then_some(joined)
 }
 
 /// One streamed tool-call delta. The id and name arrive once, the arguments
@@ -647,6 +776,7 @@ pub async fn complete_stream_at(
     mut on_delta: impl FnMut(&str),
     mut on_reasoning: impl FnMut(&str),
 ) -> AppResult<StreamedCompletion> {
+    let started = std::time::Instant::now();
     let http = client_for(endpoint, RESPONSE_TIMEOUT)?;
     let (max_tokens, max_completion_tokens) = endpoint.max_tokens_fields(sampling.max_tokens);
 
@@ -707,11 +837,7 @@ pub async fn complete_stream_at(
             continue;
         }
         log::error!("[client] complete_stream: server rejected: status={}, detail={}", status, detail);
-        return Err(AppError::ServerRejected(if detail.is_empty() {
-            status.to_string()
-        } else {
-            detail
-        }));
+        return Err(AppError::ServerRejected(error_detail(status, &detail)));
     };
 
     let mut full = String::new();
@@ -757,13 +883,9 @@ pub async fn complete_stream_at(
                 if parsed.timings.is_some() {
                     timings = parsed.timings;
                 }
-                if let Some(delta) = parsed.choices.into_iter().next().map(|choice| choice.delta)
+                if let Some(mut delta) = parsed.choices.into_iter().next().map(|choice| choice.delta)
                 {
-                    let thinking = delta
-                        .reasoning_content
-                        .or(delta.reasoning)
-                        .filter(|text| !text.is_empty());
-                    if let Some(text) = thinking {
+                    if let Some(text) = take_reasoning(&mut delta) {
                         on_reasoning(&text);
                         reasoning.push_str(&text);
                     }
@@ -781,6 +903,9 @@ pub async fn complete_stream_at(
         return Err(AppError::ServerRejected(
             "the model returned an empty answer".to_string(),
         ));
+    }
+    if endpoint.remote {
+        timings = Some(remote_timings(started, usage));
     }
     Ok(StreamedCompletion {
         content: full,
@@ -854,6 +979,7 @@ pub async fn complete_stream_with_tools_at(
     mut on_delta: impl FnMut(&str),
     mut on_reasoning: impl FnMut(&str),
 ) -> AppResult<StreamedToolCompletion> {
+    let started = std::time::Instant::now();
     let http = client_for(endpoint, RESPONSE_TIMEOUT)?;
     let (max_tokens, max_completion_tokens) = endpoint.max_tokens_fields(sampling.max_tokens);
 
@@ -910,11 +1036,7 @@ pub async fn complete_stream_with_tools_at(
             continue;
         }
         log::error!("[client] complete_stream: server rejected: status={}, detail={}", status, detail);
-        return Err(AppError::ServerRejected(if detail.is_empty() {
-            status.to_string()
-        } else {
-            detail
-        }));
+        return Err(AppError::ServerRejected(error_detail(status, &detail)));
     };
 
     let mut full = String::new();
@@ -965,15 +1087,11 @@ pub async fn complete_stream_with_tools_at(
             if parsed.timings.is_some() {
                 timings = parsed.timings;
             }
-            let Some(delta) = parsed.choices.into_iter().next().map(|choice| choice.delta) else {
+            let Some(mut delta) = parsed.choices.into_iter().next().map(|choice| choice.delta) else {
                 continue;
             };
 
-            let thinking = delta
-                .reasoning_content
-                .or(delta.reasoning)
-                .filter(|text| !text.is_empty());
-            if let Some(text) = thinking {
+            if let Some(text) = take_reasoning(&mut delta) {
                 on_reasoning(&text);
                 reasoning.push_str(&text);
             }
@@ -1011,6 +1129,9 @@ pub async fn complete_stream_with_tools_at(
         ));
     }
 
+    if endpoint.remote {
+        timings = Some(remote_timings(started, usage));
+    }
     Ok(StreamedToolCompletion {
         content: full,
         reasoning,
@@ -1041,6 +1162,31 @@ mod endpoint_tests {
     }
 
     #[test]
+    fn models_url_tolerates_a_v1_suffix() {
+        assert_eq!(
+            Endpoint::remote("https://api.openai.com/v1", "k", false).models_url(),
+            "https://api.openai.com/v1/models"
+        );
+        assert_eq!(
+            Endpoint::remote("http://127.0.0.1:1234", "k", false).models_url(),
+            "http://127.0.0.1:1234/v1/models"
+        );
+    }
+
+    #[test]
+    fn model_ids_are_read_from_objects_or_strings() {
+        let value = serde_json::json!({
+            "data": [
+                { "id": "gpt-4.1-mini", "object": "model" },
+                { "id": "gpt-4.1" },
+                "local-model"
+            ]
+        });
+        assert_eq!(parse_model_ids(&value), vec!["gpt-4.1-mini", "gpt-4.1", "local-model"]);
+        assert!(parse_model_ids(&serde_json::json!({ "data": [] })).is_empty());
+    }
+
+    #[test]
     fn max_tokens_spelling_follows_the_provider() {
         let local = Endpoint::local(&Serving {
             port: 1234,
@@ -1057,5 +1203,57 @@ mod endpoint_tests {
         assert!(mentions_stream_options("Unsupported parameter: stream_options"));
         assert!(mentions_stream_options("include_usage is not supported"));
         assert!(!mentions_stream_options("invalid api key"));
+    }
+
+    #[test]
+    fn provider_error_bodies_are_unwrapped() {
+        let detail = error_detail(
+            reqwest::StatusCode::UNAUTHORIZED,
+            r#"{"error":{"message":"Incorrect API key provided"}}"#,
+        );
+        assert!(detail.contains("401"));
+        assert!(detail.contains("Incorrect API key provided"));
+        assert!(!detail.contains("error"));
+
+        let plain = error_detail(reqwest::StatusCode::BAD_GATEWAY, "upstream exploded");
+        assert_eq!(plain, "502 Bad Gateway: upstream exploded");
+        assert_eq!(
+            error_detail(reqwest::StatusCode::NOT_FOUND, "   "),
+            "404 Not Found"
+        );
+    }
+
+    #[test]
+    fn reasoning_is_read_from_every_spelling() {
+        let mut delta: StreamDelta =
+            serde_json::from_str(r#"{"reasoning_content":"a","reasoning":"b"}"#).unwrap();
+        assert_eq!(take_reasoning(&mut delta).as_deref(), Some("a"));
+
+        let mut delta: StreamDelta = serde_json::from_str(r#"{"thinking":"hmm"}"#).unwrap();
+        assert_eq!(take_reasoning(&mut delta).as_deref(), Some("hmm"));
+
+        let mut delta: StreamDelta = serde_json::from_str(
+            r#"{"reasoning_details":[{"type":"reasoning.text","text":"x"},{"summary":"y"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(take_reasoning(&mut delta).as_deref(), Some("xy"));
+
+        let mut delta: StreamDelta = serde_json::from_str(r#"{"content":"answer"}"#).unwrap();
+        assert_eq!(take_reasoning(&mut delta), None);
+    }
+
+    #[test]
+    fn remote_timings_use_the_reported_completion_tokens() {
+        let timings = remote_timings(
+            std::time::Instant::now(),
+            Some(Usage {
+                prompt_tokens: 20,
+                completion_tokens: 10,
+                total_tokens: 30,
+            }),
+        );
+        assert_eq!(timings.predicted_n, 10);
+        assert_eq!(timings.prompt_n, 20);
+        assert!(timings.predicted_ms >= 0.0);
     }
 }

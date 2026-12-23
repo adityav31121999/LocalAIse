@@ -7,11 +7,25 @@ use async_trait::async_trait;
 pub struct RuntimeLlmClient {
     endpoint: Endpoint,
     model_label: String,
+    input_cost_per_m: f64,
+    output_cost_per_m: f64,
 }
 
 impl RuntimeLlmClient {
     pub fn new(endpoint: Endpoint, model_label: String) -> Self {
-        Self { endpoint, model_label }
+        Self {
+            endpoint,
+            model_label,
+            input_cost_per_m: 0.0,
+            output_cost_per_m: 0.0,
+        }
+    }
+
+    /// Sets the provider's prices so research cost budgets reflect real spend.
+    pub fn with_costs(mut self, input_cost_per_m: f64, output_cost_per_m: f64) -> Self {
+        self.input_cost_per_m = input_cost_per_m;
+        self.output_cost_per_m = output_cost_per_m;
+        self
     }
 }
 
@@ -58,11 +72,11 @@ impl LlmClient for RuntimeLlmClient {
     }
 
     fn input_cost_per_m(&self) -> f64 {
-        0.0 // Local model, no API cost
+        self.input_cost_per_m
     }
 
     fn output_cost_per_m(&self) -> f64 {
-        0.0
+        self.output_cost_per_m
     }
 }
 

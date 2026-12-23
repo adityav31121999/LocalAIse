@@ -136,12 +136,27 @@ pub fn resolve_inference(
                 api_key,
                 allow_private_ip: config.allow_private_ip,
                 use_max_completion_tokens: config.use_max_completion_tokens,
+                input_cost_per_m: config.input_cost_per_m,
+                output_cost_per_m: config.output_cost_per_m,
             }))
         }
         InferenceMode::Local | InferenceMode::LocalOnly => {
             ensure(state, settings, projector).map(InferenceTarget::Local)
         }
     }
+}
+
+/// Re-checks a resolved target just before a request is made.
+///
+/// `resolve_inference` validates the URL as written; this also resolves the
+/// hostname, so a public-looking name that points at a private or metadata
+/// address is refused before any API key is sent. A local target needs no
+/// check.
+pub async fn verify_inference_target(target: &InferenceTarget) -> AppResult<()> {
+    if let InferenceTarget::Remote(api) = target {
+        policy::check_inference_endpoint_resolved(&api.base_url, api.allow_private_ip).await?;
+    }
+    Ok(())
 }
 
 /// Finds the provider a project points at. The errors are deliberately

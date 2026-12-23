@@ -17,7 +17,7 @@ use tauri::{AppHandle, Emitter, State};
 use crate::agent::agent_chat;
 use crate::activity::log as activity;
 use crate::error::{AppError, AppResult};
-use crate::harness::provider::InferenceTarget;
+use crate::harness::provider::{InferenceTarget, OpenAiCompatAdapter, ProviderAdapter};
 use crate::ingest::pipeline::ingest_file;
 use crate::index::db::IndexDb;
 use crate::models::registry as models;
@@ -219,9 +219,20 @@ pub async fn chat_send(
     // llama-server; in LocalOnly mode it can never return a remote target.
     let target =
         crate::commands::runtime::resolve_inference(&state, &settings, &record, projector)?;
+    crate::commands::runtime::verify_inference_target(&target).await?;
 
     // 1. Load or start the session that this turn belongs to.
     let paths = ProjectPaths::new(record.path.clone());
+    // A remote turn leaves the machine, so the provider and endpoint are
+    // recorded before the request: a failed call is still an auditable attempt.
+    if let InferenceTarget::Remote(api) = &target {
+        let _ = activity::record(
+            &paths,
+            activity::ActivityKind::Network,
+            "inference_api",
+            &format!("{} ({}) at {}", api.label, api.model, api.base_url),
+        );
+    }
     let chat_dir = paths.chats_dir();
     let fresh = session_id.is_none();
     let mut session = match &session_id {
@@ -622,19 +633,20 @@ covered by the provided context.",
                 turn.cancelled,
             )
         } else {
-            let completion = client::complete_stream_at(
-                &endpoint,
-                &model_label,
-                &messages,
-                // A brand-new chat never reuses another conversation's cache.
-                !fresh,
-                sampling,
-                false, // allow_empty: reject empty answers (default behavior)
-                || run.cancelled(),
-                |delta| emit(false, None, delta),
-                |delta| emit(true, None, delta),
-            )
-            .await?;
+            // Plain chat goes through the same provider boundary as the agent,
+            // so local and API turns share one request/stream implementation.
+            let provider = OpenAiCompatAdapter::new(&endpoint, &model_label);
+            let completion = provider
+                .complete(
+                    &messages,
+                    // A brand-new chat never reuses another conversation's cache.
+                    !fresh,
+                    sampling,
+                    &|| run.cancelled(),
+                    &mut |delta| emit(false, None, delta),
+                    &mut |delta| emit(true, None, delta),
+                )
+                .await?;
             let usage = completion.usage.unwrap_or_default();
             let timings = completion.timings.unwrap_or_default();
             (

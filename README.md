@@ -39,6 +39,7 @@ LocalAIse is a desktop app that turns any folder into a project you can chat wit
 ### Models and hardware
 - First-run onboarding checks the machine, helps pick a model, and sets up a personal folder.
 - Model hub downloads GGUF models from a curated catalog with progress events.
+- Optional **API backend**: add any OpenAI-compatible provider (base URL, model, key), then choose per project between **Local**, **API**, or **Local only**. API keys live in the OS keychain and never reach the UI or `state.json`; a **Local only** project can never use a provider. There is no automatic fallback between local and API inference.
 - Tune context length, KV-cache quantization, GPU layers, batching, threads, mmap and MoE placement — with a live memory bar showing weights, KV cache, overhead and free VRAM/RAM before the server starts.
 - CPU-only by default. GPU backends (CUDA / Vulkan) are an explicit, checksum-verified, user-initiated install from the hardware settings; the installer bundles no GPU runtimes.
 
@@ -55,7 +56,7 @@ LocalAIse is a desktop app that turns any folder into a project you can chat wit
 |---|---|
 | UI | React 19, TypeScript, Zustand, Vite 5, lucide-react, pdf.js |
 | Desktop shell | Tauri 2 (Rust 2021) |
-| Inference | `llama-server` from llama.cpp, supervised as a child process |
+| Inference | `llama-server` from llama.cpp, supervised as a child process; optional OpenAI-compatible API backend |
 | Retrieval | Rust ingest + chunking + scoring, optional local embeddings (`fastembed`) |
 | Research storage | SQLite (`rusqlite`) + `sqlite-vec` for evidence during deep research |
 | Web extraction | `reqwest` + `dom_smoothie` + `htmd`, `chromiumoxide` for JS-rendered pages |
@@ -80,7 +81,7 @@ per-project files          project folder + .LocalAIse/ app state
 A few rules keep the layers honest:
 
 - The UI never touches the filesystem; every read/write crosses a validated Tauri command.
-- Outbound HTTP exists only in `network/` (gated per project) and `models/download.rs` (user-initiated downloads). Both audit to the activity log.
+- Outbound HTTP exists only in `network/`, `models/download.rs` (user-initiated downloads) and the inference client for a user-configured API provider. All of it is gated and audited to the activity log.
 - The sandbox (`sandbox/`) is defined once and used by every tool, so path traversal and symlink escapes are rejected in one place.
 - `runtime/args.rs` is the only place `llama-server` flags are spelled out; the API key travels via the environment, never argv.
 
@@ -315,6 +316,7 @@ the `summary/` and `deep-research/` subdirectories are created automatically.
 
 - Files never leave the machine. Projects and the personal space are plain folders.
 - Internet is off per project and every request passes one gate; private ranges and non-HTTP schemes are always refused.
+- API inference is opt-in per project. Keys stay in the OS keychain, only a `hasKey` flag reaches the UI, and a **Local only** project cannot reach a provider even when one is configured. Provider endpoints are validated (including resolved DNS) before a key is sent.
 - The webview gets no general network access — the CSP allows only `self` and the IPC bridge.
 - llama-server binds to `127.0.0.1` on a random port with a random per-session token.
 - CPU runs pin every GPU backend off, including on a GPU-capable install.

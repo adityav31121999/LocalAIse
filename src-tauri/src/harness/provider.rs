@@ -9,7 +9,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::error::AppResult;
-use crate::runtime::client::{self, Endpoint, SamplingParams, StreamedToolCompletion};
+use crate::runtime::client::{
+    self, ChatMessage, Endpoint, SamplingParams, StreamedCompletion, StreamedToolCompletion,
+};
 use crate::runtime::Serving;
 
 /// Declares what a provider adapter supports so the harness and UI never
@@ -40,6 +42,18 @@ pub trait ProviderAdapter: Send + Sync {
 
     fn capabilities(&self) -> ProviderCapabilities;
 
+    /// One plain chat call, with no tools offered.
+    #[allow(clippy::too_many_arguments)]
+    async fn complete(
+        &self,
+        messages: &[ChatMessage],
+        reuse_cache: bool,
+        sampling: SamplingParams,
+        should_stop: &(dyn Fn() -> bool + Send + Sync),
+        on_delta: &mut (dyn for<'b> FnMut(&'b str) + Send),
+        on_reasoning: &mut (dyn for<'b> FnMut(&'b str) + Send),
+    ) -> AppResult<StreamedCompletion>;
+
     async fn complete_with_tools(
         &self,
         messages: &[Value],
@@ -62,6 +76,9 @@ pub struct ApiTarget {
     pub api_key: String,
     pub allow_private_ip: bool,
     pub use_max_completion_tokens: bool,
+    /// Price per 1M input/output tokens, for research cost accounting.
+    pub input_cost_per_m: f64,
+    pub output_cost_per_m: f64,
 }
 
 /// Where one turn's model calls go: the supervised local server, or an API.
@@ -153,6 +170,29 @@ impl<'a> ProviderAdapter for OpenAiCompatAdapter<'a> {
         Self::descriptor().capabilities
     }
 
+    async fn complete(
+        &self,
+        messages: &[ChatMessage],
+        reuse_cache: bool,
+        sampling: SamplingParams,
+        should_stop: &(dyn Fn() -> bool + Send + Sync),
+        on_delta: &mut (dyn for<'b> FnMut(&'b str) + Send),
+        on_reasoning: &mut (dyn for<'b> FnMut(&'b str) + Send),
+    ) -> AppResult<StreamedCompletion> {
+        client::complete_stream_at(
+            self.endpoint,
+            self.model_label,
+            messages,
+            reuse_cache,
+            sampling,
+            false,
+            should_stop,
+            |delta| on_delta(delta),
+            |delta| on_reasoning(delta),
+        )
+        .await
+    }
+
     async fn complete_with_tools(
         &self,
         messages: &[Value],
@@ -216,6 +256,29 @@ impl<'a> ProviderAdapter for LlamaServerAdapter<'a> {
         Self::descriptor().capabilities
     }
 
+    async fn complete(
+        &self,
+        messages: &[ChatMessage],
+        reuse_cache: bool,
+        sampling: SamplingParams,
+        should_stop: &(dyn Fn() -> bool + Send + Sync),
+        on_delta: &mut (dyn for<'b> FnMut(&'b str) + Send),
+        on_reasoning: &mut (dyn for<'b> FnMut(&'b str) + Send),
+    ) -> AppResult<StreamedCompletion> {
+        client::complete_stream(
+            self.serving,
+            self.model_label,
+            messages,
+            reuse_cache,
+            sampling,
+            false,
+            should_stop,
+            |delta| on_delta(delta),
+            |delta| on_reasoning(delta),
+        )
+        .await
+    }
+
     async fn complete_with_tools(
         &self,
         messages: &[Value],
@@ -241,7 +304,10 @@ impl<'a> ProviderAdapter for LlamaServerAdapter<'a> {
 
 /// Lists configured provider descriptors for the UI / diagnostics.
 pub fn list_providers() -> Vec<ProviderDescriptor> {
-    vec![LlamaServerAdapter::descriptor()]
+    vec![
+        LlamaServerAdapter::descriptor(),
+        OpenAiCompatAdapter::descriptor(),
+    ]
 }
 
 #[cfg(test)]
@@ -251,14 +317,26 @@ mod tests {
     #[test]
     fn llama_server_descriptor_exposes_full_local_capabilities() {
         let providers = list_providers();
-        assert_eq!(providers.len(), 1);
-        assert_eq!(providers[0].id, "llama-server");
-        assert!(providers[0].capabilities.streaming);
-        assert!(providers[0].capabilities.native_tools);
-        assert!(providers[0].capabilities.reasoning_trace);
-        assert!(providers[0].capabilities.approvals);
-        assert!(providers[0].capabilities.subagents);
-        assert!(providers[0].capabilities.checkpoints);
+        assert_eq!(providers.len(), 2);
+        let local = providers
+            .iter()
+            .find(|provider| provider.id == "llama-server")
+            .expect("the local provider is listed");
+        assert!(local.capabilities.streaming);
+        assert!(local.capabilities.native_tools);
+        assert!(local.capabilities.reasoning_trace);
+        assert!(local.capabilities.approvals);
+        assert!(local.capabilities.subagents);
+        assert!(local.capabilities.checkpoints);
+
+        // The OpenAI-compatible adapter is the same contract for a remote API.
+        let remote = providers
+            .iter()
+            .find(|provider| provider.id == "openai-compatible")
+            .expect("the API provider is listed");
+        assert!(remote.capabilities.streaming);
+        assert!(remote.capabilities.native_tools);
+        assert!(remote.capabilities.reasoning_trace);
     }
 
     #[test]
@@ -279,6 +357,8 @@ mod tests {
             api_key: "k".into(),
             allow_private_ip: false,
             use_max_completion_tokens: false,
+            input_cost_per_m: 0.0,
+            output_cost_per_m: 0.0,
         });
         assert_eq!(remote.model_label("local-8b.gguf"), "gpt-x");
         assert!(remote.is_remote());

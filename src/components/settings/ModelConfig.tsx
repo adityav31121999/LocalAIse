@@ -14,12 +14,13 @@ import { HardwareSettings } from "./HardwareSettings";
 import { ProviderSettings } from "./ProviderSettings";
 import { McpSettings } from "./McpSettings";
 
-type SettingsTab = "inference" | "hardware" | "backend";
+type SettingsTab = "inference" | "hardware" | "backend" | "mcp";
 
 const TABS: { id: SettingsTab; label: string }[] = [
   { id: "inference", label: "Inference" },
   { id: "hardware", label: "Hardware" },
   { id: "backend", label: "API Backend" },
+  { id: "mcp", label: "MCP" },
 ];
 
 export function ModelConfig() {
@@ -53,12 +54,8 @@ export function ModelConfig() {
             <div className="model-config__runtime-panel">
               {tab === "inference" && <InferenceSettings />}
               {tab === "hardware" && <HardwareSettings />}
-              {tab === "backend" && (
-                <>
-                  <ProviderSettings />
-                  <McpSettings />
-                </>
-              )}
+              {tab === "backend" && <ProviderSettings />}
+              {tab === "mcp" && <McpSettings />}
             </div>
           </RuntimeConfigProvider>
         </div>

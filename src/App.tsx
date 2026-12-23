@@ -18,7 +18,9 @@ export default function App() {
   const project = useProjectStore(selectActiveProject);
   const onboardingComplete = useSettingsStore((state) => state.onboardingComplete);
   const completeOnboarding = useSettingsStore((state) => state.completeOnboarding);
+  const showSettings = useNavStore((state) => state.showSettings);
   const [onboardingStep, setOnboardingStep] = useState(0);
+  const [pendingApiSetup, setPendingApiSetup] = useState(false);
 
   if (!onboardingComplete) {
     return (
@@ -33,11 +35,20 @@ export default function App() {
           <ModelPicker
             onNext={() => setOnboardingStep(3)}
             onBack={() => setOnboardingStep(1)}
-            onSkip={() => setOnboardingStep(3)}
+            onUseApi={() => {
+              setPendingApiSetup(true);
+              setOnboardingStep(3);
+            }}
           />
         )}
         {onboardingStep === 3 && (
-          <PersonalFolderPicker onFinish={completeOnboarding} onBack={() => setOnboardingStep(2)} />
+          <PersonalFolderPicker
+            onFinish={() => {
+              completeOnboarding();
+              if (pendingApiSetup) showSettings("model-runtime");
+            }}
+            onBack={() => setOnboardingStep(2)}
+          />
         )}
       </div>
     );
