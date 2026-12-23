@@ -3,12 +3,16 @@
 //! Each call opens the planner for the turn's personal space, does one small
 //! transaction and closes it again. No connection is held across turns.
 
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
 use super::{JobInput, PlannerDb};
 use crate::harness::tool::{ToolContext, ToolDefinition, ToolMeta};
 use crate::sandbox::confirm::ActionKind;
+use crate::sandbox::paths;
 use crate::tools::ToolResult;
 use crate::util::time;
 
@@ -189,5 +193,161 @@ impl ToolDefinition for UpsertJobTool {
             ),
             Err(error) => db_error(self.meta().id, error),
         }
+    }
+}
+
+/// Strict `YYYY-MM-DD`, so a model cannot smuggle a path through the date.
+fn valid_date(date: &str) -> bool {
+    let bytes = date.as_bytes();
+    bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+}
+
+/// Which diary a dated page belongs to, and the root every path must stay in.
+///
+/// On an API backend the global personal diary is never read: only the
+/// project's own `diary/` is allowed, because the personal diary does not live
+/// inside the project and the user did not opt in to sending it out.
+fn diary_location(
+    remote: bool,
+    project_root: &Path,
+    personal_space: &Path,
+    date: &str,
+) -> Result<(PathBuf, PathBuf), String> {
+    if !valid_date(date) {
+        return Err("date must be YYYY-MM-DD".to_string());
+    }
+    if remote {
+        let root = project_root.to_path_buf();
+        let file = root.join(crate::projects::layout::DIARY_DIR).join(format!("{date}.md"));
+        Ok((root, file))
+    } else {
+        let root = personal_space.to_path_buf();
+        let file = root.join("diary").join(format!("{date}.md"));
+        Ok((root, file))
+    }
+}
+
+fn is_remote(ctx: &ToolContext<'_>) -> bool {
+    ctx.endpoint.map(|endpoint| endpoint.remote).unwrap_or(false)
+}
+
+pub struct DiaryReadDateTool;
+
+#[async_trait]
+impl ToolDefinition for DiaryReadDateTool {
+    fn meta(&self) -> ToolMeta {
+        ToolMeta {
+            id: "diary_read_date",
+            description: "Reads the diary page for one date (YYYY-MM-DD). On an API backend it reads only the project's own diary/, never the personal one.",
+            parameters_schema: json!({
+                "type": "object",
+                "properties": { "date": { "type": "string", "description": "YYYY-MM-DD" } },
+                "required": ["date"]
+            }),
+            action_kind: ActionKind::Read,
+            requires_internet: false,
+        }
+    }
+
+    async fn execute(&self, args: &Value, ctx: &ToolContext<'_>) -> ToolResult {
+        let date = args["date"].as_str().unwrap_or("");
+        let (root, file) = match diary_location(is_remote(ctx), ctx.project_root, ctx.personal_space, date) {
+            Ok(pair) => pair,
+            Err(error) => return ToolResult::err(self.meta().id, error),
+        };
+        let path = match paths::ensure_within(&root, &file) {
+            Ok(path) => path,
+            Err(error) => return ToolResult::err(self.meta().id, error.to_string()),
+        };
+        match std::fs::read_to_string(&path) {
+            Ok(text) => ToolResult::ok(self.meta().id, text),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                ToolResult::ok(self.meta().id, format!("No diary page for {date}."))
+            }
+            Err(error) => ToolResult::err(self.meta().id, error.to_string()),
+        }
+    }
+}
+
+pub struct DiaryAppendTool;
+
+#[async_trait]
+impl ToolDefinition for DiaryAppendTool {
+    fn meta(&self) -> ToolMeta {
+        ToolMeta {
+            id: "diary_append",
+            description: "Appends text to the diary page for one date (YYYY-MM-DD). On an API backend it writes only the project's own diary/, never the personal one.",
+            parameters_schema: json!({
+                "type": "object",
+                "properties": {
+                    "date": { "type": "string", "description": "YYYY-MM-DD" },
+                    "content": { "type": "string", "description": "Text to append" }
+                },
+                "required": ["date", "content"]
+            }),
+            action_kind: ActionKind::Modify,
+            requires_internet: false,
+        }
+    }
+
+    async fn execute(&self, args: &Value, ctx: &ToolContext<'_>) -> ToolResult {
+        let date = args["date"].as_str().unwrap_or("");
+        let content = args["content"].as_str().unwrap_or("");
+        if content.trim().is_empty() {
+            return ToolResult::err(self.meta().id, "content is empty");
+        }
+        let (root, file) = match diary_location(is_remote(ctx), ctx.project_root, ctx.personal_space, date) {
+            Ok(pair) => pair,
+            Err(error) => return ToolResult::err(self.meta().id, error),
+        };
+        let path = match paths::ensure_within(&root, &file) {
+            Ok(path) => path,
+            Err(error) => return ToolResult::err(self.meta().id, error.to_string()),
+        };
+        if let Some(parent) = path.parent() {
+            if let Err(error) = std::fs::create_dir_all(parent) {
+                return ToolResult::err(self.meta().id, error.to_string());
+            }
+        }
+        let written = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .and_then(|mut handle| writeln!(handle, "{content}"));
+        match written {
+            Ok(()) => ToolResult::ok(self.meta().id, format!("Appended to {}.", path.display())),
+            Err(error) => ToolResult::err(self.meta().id, error.to_string()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn api_mode_never_reads_the_personal_diary() {
+        let project = Path::new("/project");
+        let personal = Path::new("/personal");
+
+        let (root, file) = diary_location(true, project, personal, "2026-12-23").unwrap();
+        assert_eq!(root, project);
+        assert!(file.starts_with(project));
+
+        let (root, file) = diary_location(false, project, personal, "2026-12-23").unwrap();
+        assert_eq!(root, personal);
+        assert!(file.starts_with(personal));
+    }
+
+    #[test]
+    fn a_bad_date_is_refused() {
+        assert!(diary_location(true, Path::new("."), Path::new("."), "../secret").is_err());
+        assert!(diary_location(true, Path::new("."), Path::new("."), "2026-13-99x").is_err());
     }
 }

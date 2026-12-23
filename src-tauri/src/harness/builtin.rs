@@ -28,6 +28,8 @@ pub fn register_builtins(registry: &mut ToolRegistry) {
     registry.register(Arc::new(planner_tools::LogRoutineTool));
     registry.register(Arc::new(planner_tools::AddReminderTool));
     registry.register(Arc::new(planner_tools::UpsertJobTool));
+    registry.register(Arc::new(planner_tools::DiaryReadDateTool));
+    registry.register(Arc::new(planner_tools::DiaryAppendTool));
 }
 
 struct ReadFileTool;

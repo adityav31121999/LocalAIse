@@ -729,6 +729,8 @@ mod tests {
                 "planner_log_routine".to_string(),
                 "planner_add_reminder".to_string(),
                 "planner_upsert_job".to_string(),
+                "diary_read_date".to_string(),
+                "diary_append".to_string(),
             ]
         );
 
