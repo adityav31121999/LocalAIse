@@ -262,7 +262,7 @@ export interface RuntimeStatus {
   error: string | null;
 }
 
-export type WorkspaceTab = "chat" | "files" | "analysis" | "research" | "journal" | "activity";
+export type WorkspaceTab = "chat" | "files" | "analysis" | "research" | "journal" | "planner" | "activity";
 
 /** A diary entry. `date` is "YYYY-MM-DD" for a dated entry, or null for a page the user added. */
 export interface DiaryPage {
