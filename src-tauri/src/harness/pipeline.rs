@@ -98,8 +98,29 @@ impl ToolHook for TruncateOutputHook {
     }
 }
 
-/// Logs tool invocations and outcomes for observability.
-pub struct AuditLogHook;
+/// Logs tool invocations and outcomes: tracing logs plus one activity-log row
+/// per executed tool call in the project (tool, outcome, duration, truncated
+/// summary). Rows are skipped when the project has no `.LocalAIse` state dir
+/// (unit tests, ephemeral contexts), so the hook never creates one.
+#[derive(Default)]
+pub struct AuditLogHook {
+    started: std::sync::Mutex<std::collections::HashMap<String, Vec<std::time::Instant>>>,
+}
+
+fn audit_tool_row(ctx: &ToolContext<'_>, tool: &str, requires_internet: bool, summary: &str) {
+    let paths = crate::projects::layout::ProjectPaths::new(ctx.project_root);
+    if !paths.state_dir().exists() {
+        return;
+    }
+    let one_line: String = summary.split_whitespace().collect::<Vec<_>>().join(" ");
+    let truncated: String = one_line.chars().take(160).collect();
+    let kind = if requires_internet {
+        crate::activity::log::ActivityKind::Network
+    } else {
+        crate::activity::log::ActivityKind::Local
+    };
+    let _ = crate::activity::log::record(&paths, kind, tool, &truncated);
+}
 
 #[async_trait]
 impl ToolHook for AuditLogHook {
@@ -109,6 +130,9 @@ impl ToolHook for AuditLogHook {
         _args: &Value,
         _ctx: &ToolContext<'_>,
     ) -> Result<(), String> {
+        if let Ok(mut started) = self.started.lock() {
+            started.entry(meta.id.to_string()).or_default().push(std::time::Instant::now());
+        }
         log::debug!("[harness] invoking tool '{}' ({:?})", meta.id, meta.action_kind);
         Ok(())
     }
@@ -118,16 +142,26 @@ impl ToolHook for AuditLogHook {
         meta: &ToolMeta,
         _args: &Value,
         result: &mut ToolResult,
-        _ctx: &ToolContext<'_>,
+        ctx: &ToolContext<'_>,
     ) {
+        let elapsed_ms = self
+            .started
+            .lock()
+            .ok()
+            .and_then(|mut started| started.get_mut(meta.id.as_ref()).and_then(|stack| stack.pop()))
+            .map(|at| at.elapsed().as_millis())
+            .unwrap_or(0);
         if let Some(err) = &result.error {
             log::warn!("[harness] tool '{}' failed: {}", meta.id, err);
+            audit_tool_row(ctx, &meta.id, meta.requires_internet, &format!("error ({elapsed_ms} ms): {err}"));
         } else {
             log::debug!(
                 "[harness] tool '{}' succeeded ({} bytes)",
                 meta.id,
                 result.output.len()
             );
+            let preview: String = result.output.chars().take(80).collect();
+            audit_tool_row(ctx, &meta.id, meta.requires_internet, &format!("ok ({elapsed_ms} ms): {preview}"));
         }
     }
 }
@@ -153,7 +187,7 @@ impl ToolPipeline {
     pub fn standard(registry: ToolRegistry) -> Self {
         Self::new(registry)
             .with_hook(Arc::new(TruncateOutputHook::default()))
-            .with_hook(Arc::new(AuditLogHook))
+            .with_hook(Arc::new(AuditLogHook::default()))
     }
 
     pub fn with_permission_gate(mut self, gate: Arc<dyn PermissionGate>) -> Self {
@@ -191,6 +225,7 @@ impl ToolPipeline {
 
         // Stage 3: Permission gate
         if let Err(reason) = self.permission_gate.check(&meta, args, ctx).await {
+            audit_tool_row(ctx, name, meta.requires_internet, &format!("rejected: {reason}"));
             return ToolResult::err(name, reason);
         }
 
@@ -281,6 +316,7 @@ mod tests {
             endpoint: None,
             model_label: None,
             sampling: None,
+            allow_personal_diary_over_api: false,
             depth: 0,
         }
     }

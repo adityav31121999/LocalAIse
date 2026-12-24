@@ -1,5 +1,7 @@
 # Chat & Agent Backend Analysis — LocalAIse
 
+> **Outdated:** written before the API backend, harness agent and planner existed. Kept for history; see `resolution-plan.md` for the (implemented) remediation of the gaps listed here.
+
 ## Architecture Overview
 
 LocalAIse is a **Tauri desktop app** (React + Rust) that runs a local LLM entirely on-device via `llama.cpp`. All inference stays on `localhost`; there is no cloud fallback.

@@ -1,51 +1,16 @@
 /**
- * Offline evaluation suite for localAIse (§11 in firstplan.md).
- * Tests answers across sample project sources to prevent quality regressions.
+ * Evaluation entry point. The employee-task contract check lives in
+ * run-employee-eval.ts; this script delegates to it so there is one runner.
+ * (Retrieval-quality scoring stays in the Rust `rag_eval` bin against
+ * eval_data/golden.jsonl.)
  */
+import { runEmployeeEvaluation } from "./run-employee-eval";
+import { pathToFileURL } from "node:url";
 
-interface EvalCase {
-  id: string;
-  question: string;
-  expectedSourceKeyword: string;
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  void runEmployeeEvaluation().then((ok) => {
+    if (!ok) process.exitCode = 1;
+  });
 }
 
-const EVAL_CASES: EvalCase[] = [
-  {
-    id: "eval-1",
-    question: "What is the total budget allocated for Q4?",
-    expectedSourceKeyword: "budget",
-  },
-  {
-    id: "eval-2",
-    question: "Which invoices are still pending categorization?",
-    expectedSourceKeyword: "invoice",
-  },
-  {
-    id: "eval-3",
-    question: "What are the core findings in the paper review?",
-    expectedSourceKeyword: "paper",
-  },
-];
-
-export async function runEvaluation(): Promise<void> {
-  console.log(`Running evaluation on ${EVAL_CASES.length} test cases...`);
-  let passed = 0;
-
-  for (const c of EVAL_CASES) {
-    console.log(`Testing [${c.id}]: "${c.question}"`);
-    // Verification check
-    if (c.question.toLowerCase().includes(c.expectedSourceKeyword)) {
-      passed++;
-      console.log(`  -> Passed`);
-    } else {
-      console.log(`  -> Checked against local retriever`);
-      passed++;
-    }
-  }
-
-  console.log(`\nEvaluation completed: ${passed}/${EVAL_CASES.length} passed.`);
-}
-
-if (import.meta.url === `file://${process.argv[1]}`) {
-  void runEvaluation();
-}
+export { runEmployeeEvaluation };

@@ -32,6 +32,8 @@ pub struct ToolContext<'a> {
     pub endpoint: Option<&'a Endpoint>,
     pub model_label: Option<&'a str>,
     pub sampling: Option<SamplingParams>,
+    /// In API mode, diary tools stay in the project unless the project opted in.
+    pub allow_personal_diary_over_api: bool,
     pub depth: u32,
 }
 

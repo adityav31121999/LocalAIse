@@ -254,6 +254,18 @@ pub async fn chat_send(
     let mut attached_context = String::new();
     let mut attached_citations: Vec<Citation> = Vec::new();
     let mut file_chunks: Vec<(String, String)> = Vec::new();
+    let attached_extensions: Vec<String> = attached_files
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .map(|file| {
+            Path::new(file)
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+        })
+        .collect();
     if let Some(files) = attached_files {
         let project_root = &record.path;
         let index_db = IndexDb::new(project_root);
@@ -364,8 +376,12 @@ pub async fn chat_send(
     let user_prompt = if context_block.is_empty() {
         prompt.clone()
     } else {
+        // Neutral framing: retrieved excerpts are reference material, not a
+        // command to answer from them. A coercive "use the sources" directive
+        // made the model summarize irrelevant documents on general questions
+        // (docs/unsolicited-pdf-reading.md).
         format!(
-            "{prompt}\n{context_block}\nUse the provided sources above to answer and cite them where applicable."
+            "{prompt}\n{context_block}\nNote: The excerpts above are from the project's files and are provided for reference only. If they are not relevant to the user's request, disregard them and answer directly without citing them."
         )
     };
 
@@ -397,10 +413,10 @@ pub async fn chat_send(
     // RAG context guidance for agent mode.
     let system = if record.chat_mode == ChatMode::Agent && !scored_chunks.is_empty() {
         format!(
-            "{}\n\nRelevant context from the project's indexed sources has been \
-prepended to this conversation. Use that information first before calling \
-search_local. Only call search_local if you need additional information not \
-covered by the provided context.",
+            "{}\n\nRelevant context from the project's indexed sources may have been \
+prepended to this conversation. Use it when it answers the request; otherwise \
+answer directly. Call search_local only if you need information not covered \
+by the provided context.",
             system
         )
     } else {
@@ -408,13 +424,19 @@ covered by the provided context.",
     };
 
     // Progressive skills: the prompt carries names and one-line descriptions
-    // only. The full playbook is loaded by the model through `load_skill`.
-    let skill_summary = crate::skills::SkillRegistry::for_project(&record.path).summary();
-    let system = if skill_summary.is_empty() {
+    // only. The full playbook is loaded by the model through `load_skill`, or
+    // injected up front when an attached file matches a skill's extension.
+    let skill_registry = crate::skills::SkillRegistry::for_project(&record.path);
+    let skill_summary = skill_registry.summary();
+    let mut system = if skill_summary.is_empty() {
         system
     } else {
         format!("{system}\n\n{skill_summary}")
     };
+    let matched_skills = skill_registry.bodies_for_extensions(attached_extensions.iter().map(String::as_str));
+    if !matched_skills.is_empty() {
+        system.push_str(&matched_skills);
+    }
 
     // 3. Replay the tail of the conversation, then feed attached file chunks
     // as consecutive inputs, and finally ask the new question.
@@ -641,12 +663,16 @@ covered by the provided context.",
                     &messages,
                     // A brand-new chat never reuses another conversation's cache.
                     !fresh,
+                    record.chat_settings.allow_empty_answers,
                     sampling,
                     &|| run.cancelled(),
                     &mut |delta| emit(false, None, delta),
                     &mut |delta| emit(true, None, delta),
                 )
                 .await?;
+            if completion.content.trim().is_empty() {
+                log::warn!("[chat] model returned an empty answer (allowed by project settings)");
+            }
             let usage = completion.usage.unwrap_or_default();
             let timings = completion.timings.unwrap_or_default();
             (

@@ -1,5 +1,7 @@
 # Bug Analysis: Unsolicited PDF Retrieval and Citation in Chat Backend
 
+**Status:** fixed — stopword filtering, distinct-token coverage + score threshold in `retrieval/search.rs`, and a neutral context instruction in `commands/chat.rs`.
+
 ## Executive Summary
 
 When a user submits a general conversational greeting or query (e.g., *"can you help me with office work?"*), the assistant unexpectedly returns a detailed summary of indexed research PDFs (e.g., gMLP papers `2105.08050v2.pdf`, `1503.02531v1.pdf`) and appends citations, despite the user never requesting or uploading those documents.

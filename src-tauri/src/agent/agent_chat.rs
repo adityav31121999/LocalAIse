@@ -274,10 +274,15 @@ pub async fn run_with_depth(
     // overrides. Only the summary reaches the prompt; the tool expands one.
     let skills = Arc::new(crate::skills::SkillRegistry::for_project(project_root));
     registry.register(Arc::new(crate::skills::LoadSkillTool::new(skills)));
-    let mcp_settings = crate::projects::layout::ProjectPaths::new(project_root)
-        .read()
-        .map(|file| file.mcp)
+    let project_file = crate::projects::layout::ProjectPaths::new(project_root).read();
+    let mcp_settings = project_file
+        .as_ref()
+        .map(|file| file.mcp.clone())
         .unwrap_or_default();
+    let allow_personal_diary_over_api = project_file
+        .as_ref()
+        .map(|file| file.inference.allow_personal_diary_over_api)
+        .unwrap_or(false);
     mcp::register_project_mcp_tools(project_root, internet_enabled, &mcp_settings, &mut registry).await;
     let unlocked_tools = registry.enable_deferred_search(internet_enabled, allowlist_refs.as_deref());
 
@@ -292,7 +297,7 @@ pub async fn run_with_depth(
         .with_hook(Arc::new(TruncateOutputHook {
             max_chars: profile.max_tool_result_chars,
         }))
-        .with_hook(Arc::new(AuditLogHook));
+        .with_hook(Arc::new(AuditLogHook::default()));
 
     let tool_ctx = ToolContext {
         project_root,
@@ -302,6 +307,7 @@ pub async fn run_with_depth(
         endpoint: Some(endpoint),
         model_label: Some(model_label),
         sampling: Some(sampling.clone()),
+        allow_personal_diary_over_api,
         depth,
     };
     let max_steps = if max_tool_steps > 0 {

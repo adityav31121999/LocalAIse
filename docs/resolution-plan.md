@@ -1,5 +1,7 @@
 # Resolution Plan — LocalAIse
 
+**Status:** implemented (sampling params, real web search, per-project chat settings, agent RAG pre-injection, lazy PDF text extraction, configurable empty answers). Manual verification items in the testing checklist below still apply.
+
 This plan addresses the issues documented in:
 - [`chat-agent-analysis.md`](chat-agent-analysis.md) — Sampling params UI/backend gap, hardcoded constants, agent/web search gaps
 - [`unsolicited-pdf-reading.md`](unsolicited-pdf-reading.md) — (Currently empty file; issue inferred from codebase)

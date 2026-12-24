@@ -15,7 +15,7 @@
         "mail_search": "read",
         "mail_get_thread": "read",
         "mail_create_draft": "create",
-        "mail_download_attachment": "modify"
+        "mail_download_attachment": "create"
       }
     }
   }

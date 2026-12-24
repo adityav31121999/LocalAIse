@@ -22,6 +22,8 @@ export interface ProjectInference {
   mode: InferenceMode;
   /** Which configured API provider to use in `api` mode. */
   providerId: string | null;
+  /** In `api` mode, also allow diary tools to use the global personal diary. */
+  allowPersonalDiaryOverApi?: boolean;
 }
 
 /** Per-project MCP opt-in (`project.json` → `mcp`). Off unless enabled here. */

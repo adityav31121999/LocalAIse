@@ -210,11 +210,12 @@ fn valid_date(date: &str) -> bool {
 
 /// Which diary a dated page belongs to, and the root every path must stay in.
 ///
-/// On an API backend the global personal diary is never read: only the
-/// project's own `diary/` is allowed, because the personal diary does not live
-/// inside the project and the user did not opt in to sending it out.
+/// On an API backend the global personal diary is kept inside the project:
+/// only the project's own `diary/` is used, because the personal diary does
+/// not live inside the project and the user did not opt in to sending it out.
+/// A project can opt in explicitly (`allow_personal_diary_over_api`).
 fn diary_location(
-    remote: bool,
+    use_personal: bool,
     project_root: &Path,
     personal_space: &Path,
     date: &str,
@@ -222,19 +223,22 @@ fn diary_location(
     if !valid_date(date) {
         return Err("date must be YYYY-MM-DD".to_string());
     }
-    if remote {
-        let root = project_root.to_path_buf();
-        let file = root.join(crate::projects::layout::DIARY_DIR).join(format!("{date}.md"));
-        Ok((root, file))
-    } else {
+    if use_personal {
         let root = personal_space.to_path_buf();
         let file = root.join("diary").join(format!("{date}.md"));
+        Ok((root, file))
+    } else {
+        let root = project_root.to_path_buf();
+        let file = root.join(crate::projects::layout::DIARY_DIR).join(format!("{date}.md"));
         Ok((root, file))
     }
 }
 
-fn is_remote(ctx: &ToolContext<'_>) -> bool {
-    ctx.endpoint.map(|endpoint| endpoint.remote).unwrap_or(false)
+/// The personal diary is used locally, or on an API backend only when the
+/// project explicitly opted in.
+fn use_personal_diary(ctx: &ToolContext<'_>) -> bool {
+    let remote = ctx.endpoint.map(|endpoint| endpoint.remote).unwrap_or(false);
+    !remote || ctx.allow_personal_diary_over_api
 }
 
 pub struct DiaryReadDateTool;
@@ -257,7 +261,7 @@ impl ToolDefinition for DiaryReadDateTool {
 
     async fn execute(&self, args: &Value, ctx: &ToolContext<'_>) -> ToolResult {
         let date = args["date"].as_str().unwrap_or("");
-        let (root, file) = match diary_location(is_remote(ctx), ctx.project_root, ctx.personal_space, date) {
+        let (root, file) = match diary_location(use_personal_diary(ctx), ctx.project_root, ctx.personal_space, date) {
             Ok(pair) => pair,
             Err(error) => return ToolResult::err(self.meta().id, error),
         };
@@ -302,7 +306,7 @@ impl ToolDefinition for DiaryAppendTool {
         if content.trim().is_empty() {
             return ToolResult::err(self.meta().id, "content is empty");
         }
-        let (root, file) = match diary_location(is_remote(ctx), ctx.project_root, ctx.personal_space, date) {
+        let (root, file) = match diary_location(use_personal_diary(ctx), ctx.project_root, ctx.personal_space, date) {
             Ok(pair) => pair,
             Err(error) => return ToolResult::err(self.meta().id, error),
         };
@@ -336,11 +340,13 @@ mod tests {
         let project = Path::new("/project");
         let personal = Path::new("/personal");
 
-        let (root, file) = diary_location(true, project, personal, "2026-12-23").unwrap();
+        // API mode without the opt-in: stay inside the project.
+        let (root, file) = diary_location(false, project, personal, "2026-12-23").unwrap();
         assert_eq!(root, project);
         assert!(file.starts_with(project));
 
-        let (root, file) = diary_location(false, project, personal, "2026-12-23").unwrap();
+        // Local mode (or an opted-in API project): the personal diary.
+        let (root, file) = diary_location(true, project, personal, "2026-12-23").unwrap();
         assert_eq!(root, personal);
         assert!(file.starts_with(personal));
     }

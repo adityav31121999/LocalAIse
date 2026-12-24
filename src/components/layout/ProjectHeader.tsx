@@ -77,9 +77,9 @@ export function ProjectHeader({
     };
   }, [project.path]);
 
-  // The provider list is only needed once the menu is open.
+  // The provider list feeds both the menu picker and the header badge's
+  // model label, so load it for the project rather than only on menu open.
   useEffect(() => {
-    if (!crumbOpen) return;
     let alive = true;
     void listApiProviders()
       .then((list) => {
@@ -91,14 +91,18 @@ export function ProjectHeader({
     return () => {
       alive = false;
     };
-  }, [crumbOpen]);
+  }, [crumbOpen, project.id]);
 
   const changeMode = (mode: InferenceMode) => {
     const providerId =
       mode === "api"
         ? project.inference.providerId ?? providers[0]?.id ?? null
         : project.inference.providerId;
-    void setInference({ mode, providerId });
+    void setInference({
+      mode,
+      providerId,
+      allowPersonalDiaryOverApi: project.inference.allowPersonalDiaryOverApi ?? false,
+    });
   };
 
   useEffect(() => {
@@ -206,6 +210,7 @@ export function ProjectHeader({
                       void setInference({
                         mode: "api",
                         providerId: event.target.value || null,
+                        allowPersonalDiaryOverApi: project.inference.allowPersonalDiaryOverApi ?? false,
                       })
                     }
                     aria-label="API provider"
@@ -226,6 +231,22 @@ export function ProjectHeader({
                   ) : !project.inference.providerId ? (
                     <span className="crumb__menu-meta">Choose a provider for this project.</span>
                   ) : null)}
+                {project.inference.mode === "api" && (
+                  <label className="perf__check">
+                    <input
+                      type="checkbox"
+                      checked={project.inference.allowPersonalDiaryOverApi ?? false}
+                      onChange={(event) =>
+                        void setInference({
+                          mode: "api",
+                          providerId: project.inference.providerId,
+                          allowPersonalDiaryOverApi: event.target.checked,
+                        })
+                      }
+                    />
+                    <span>Allow personal diary over API</span>
+                  </label>
+                )}
               </div>
             </div>
           )}
@@ -242,7 +263,10 @@ export function ProjectHeader({
           title="Inference backend for this project"
         >
           {project.inference.mode === "api"
-            ? "API"
+            ? `API: ${
+                providers.find((provider) => provider.id === project.inference.providerId)?.model ??
+                "API"
+              }`
             : project.inference.mode === "local-only"
               ? "Local only"
               : "Local"}

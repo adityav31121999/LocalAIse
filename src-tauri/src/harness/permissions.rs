@@ -370,6 +370,7 @@ mod tests {
             endpoint: None,
             model_label: None,
             sampling: None,
+            allow_personal_diary_over_api: false,
             depth: 0,
         };
 

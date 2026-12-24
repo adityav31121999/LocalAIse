@@ -87,6 +87,24 @@ impl SkillRegistry {
         }
         text
     }
+
+    /// Full playbooks for skills matching any of these extensions, injected
+    /// when the user attaches a file the skill covers. De-duplicated by name.
+    pub fn bodies_for_extensions<'a>(&self, extensions: impl Iterator<Item = &'a str>) -> String {
+        let mut seen: Vec<&str> = Vec::new();
+        let mut text = String::new();
+        for extension in extensions {
+            let Some(skill) = self.matching_extension(extension) else {
+                continue;
+            };
+            if seen.contains(&skill.name.as_str()) {
+                continue;
+            }
+            seen.push(&skill.name);
+            text.push_str(&format!("\n\nSKILL PLAYBOOK ({}):\n{}", skill.name, skill.body));
+        }
+        text
+    }
 }
 
 /// Parses one `SKILL.md`: YAML-ish frontmatter between `---` markers, then body.

@@ -108,6 +108,10 @@ pub struct ProjectChatSettings {
     /// How many source chunks to retrieve for RAG context. Default: 4.
     #[serde(default = "default_retrieval_limit")]
     pub retrieval_limit: usize,
+    /// A model that answers with nothing is an error by default; projects with
+    /// edge models can accept the empty turn instead.
+    #[serde(default)]
+    pub allow_empty_answers: bool,
 }
 
 fn default_max_tool_steps() -> u32 { 6 }
@@ -134,6 +138,10 @@ pub struct ProjectInference {
     pub mode: InferenceMode,
     /// Which entry of the global provider list to use in `Api` mode.
     pub provider_id: Option<String>,
+    /// In `Api` mode the diary tools normally stay inside the project. This
+    /// opt-in lets them read/write the global personal diary as well.
+    #[serde(default)]
+    pub allow_personal_diary_over_api: bool,
 }
 
 /// Per-project MCP opt-in, stored in `project.json`. MCP servers are off
@@ -352,6 +360,7 @@ mod tests {
         let inference = ProjectInference {
             mode: InferenceMode::LocalOnly,
             provider_id: Some("prov-1".to_string()),
+            allow_personal_diary_over_api: false,
         };
         let raw = serde_json::to_string(&inference).unwrap();
         let back: ProjectInference = serde_json::from_str(&raw).unwrap();

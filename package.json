@@ -19,6 +19,7 @@
     "fetch-llama-server:linux:vulkan": "npx tsx scripts/install-vulkan-bundle.ts linux-x64",
     "fetch-llama-server:linux:cuda": "npx tsx scripts/fetch-llama-server.ts linux-x64 cuda",
     "verify-binaries": "npx tsx scripts/verify-binaries.ts",
+    "eval:employee": "npx tsx scripts/eval/run-employee-eval.ts",
     "check-bundle": "npx tsx scripts/check-bundle.ts",
     "tauri": "tauri",
     "lint": "tsc --noEmit",

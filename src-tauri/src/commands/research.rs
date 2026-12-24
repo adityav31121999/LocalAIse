@@ -29,6 +29,16 @@ async fn resolve_target(
 ) -> AppResult<(InferenceTarget, String)> {
     let target = crate::commands::runtime::resolve_inference(state, settings, record, None)?;
     crate::commands::runtime::verify_inference_target(&target).await?;
+    // A remote research/analysis turn leaves the machine: audit the attempt
+    // (provider + endpoint, never the key) like chat does.
+    if let InferenceTarget::Remote(api) = &target {
+        let _ = activity::record(
+            &crate::projects::layout::ProjectPaths::new(record.path.clone()),
+            activity::ActivityKind::Network,
+            "inference_api",
+            &format!("{} ({}) at {}", api.label, api.model, api.base_url),
+        );
+    }
     if let Err(error) = target.wait_ready().await {
         if let Ok(mut supervisor) = state.supervisor() {
             supervisor.mark_failed(error.to_string());

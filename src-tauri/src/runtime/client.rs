@@ -468,6 +468,7 @@ pub async fn complete_at(
         .into_iter()
         .next()
         .and_then(|choice| choice.message.content)
+        .map(|content| if endpoint.remote { strip_thinking_markup(&content) } else { content })
         .filter(|content| !content.trim().is_empty())
         .ok_or_else(|| AppError::ServerRejected("the model returned an empty answer".to_string()))
 }
@@ -554,6 +555,7 @@ pub async fn complete_with_usage_at(
     let content = choice
         .message
         .content
+        .map(|content| if endpoint.remote { strip_thinking_markup(&content) } else { content })
         .filter(|content| !content.trim().is_empty())
         .ok_or_else(|| AppError::ServerRejected("the model returned an empty answer".to_string()))?;
 
@@ -677,6 +679,99 @@ fn take_reasoning(delta: &mut StreamDelta) -> Option<String> {
         .filter_map(|detail| detail.text.or(detail.summary))
         .collect();
     (!joined.is_empty()).then_some(joined)
+}
+
+/// Parses one SSE `data:` payload, if it is a stream chunk at all.
+fn parse_stream_chunk(data: &str) -> Option<StreamChunk> {
+    serde_json::from_str(data).ok()
+}
+
+/// Splits inline `<think>…</think>` markup (some providers embed reasoning in
+/// `content` instead of a delta field) into visible text and reasoning,
+/// across arbitrarily chunked deltas. A trailing partial tag is held back
+/// until the next chunk decides it.
+#[derive(Default)]
+struct ThinkSplitter {
+    buffer: String,
+    in_thinking: bool,
+}
+
+const THINK_OPEN: [&str; 2] = ["<think>", "<thinking>"];
+const THINK_CLOSE: [&str; 2] = ["</think>", "</thinking>"];
+
+impl ThinkSplitter {
+    fn feed(&mut self, text: &str) -> (String, String) {
+        self.buffer.push_str(text);
+        let mut visible = String::new();
+        let mut reasoning = String::new();
+        loop {
+            if self.in_thinking {
+                match find_tag(&self.buffer, &THINK_CLOSE) {
+                    Some((start, end)) => {
+                        reasoning.push_str(&self.buffer[..start]);
+                        self.buffer.drain(..end);
+                        self.in_thinking = false;
+                    }
+                    None => {
+                        let hold = partial_tag_suffix(&self.buffer, &THINK_CLOSE);
+                        let emit_up_to = self.buffer.len() - hold;
+                        reasoning.push_str(&self.buffer[..emit_up_to]);
+                        self.buffer.drain(..emit_up_to);
+                        break;
+                    }
+                }
+            } else {
+                match find_tag(&self.buffer, &THINK_OPEN) {
+                    Some((start, end)) => {
+                        visible.push_str(&self.buffer[..start]);
+                        self.buffer.drain(..end);
+                        self.in_thinking = true;
+                    }
+                    None => {
+                        let hold = partial_tag_suffix(&self.buffer, &THINK_OPEN);
+                        let emit_up_to = self.buffer.len() - hold;
+                        visible.push_str(&self.buffer[..emit_up_to]);
+                        self.buffer.drain(..emit_up_to);
+                        break;
+                    }
+                }
+            }
+        }
+        (visible, reasoning)
+    }
+
+    fn flush(&mut self) -> (String, String) {
+        let rest = std::mem::take(&mut self.buffer);
+        if self.in_thinking {
+            self.in_thinking = false;
+            (String::new(), rest)
+        } else {
+            (rest, String::new())
+        }
+    }
+}
+
+fn find_tag(haystack: &str, tags: &[&str; 2]) -> Option<(usize, usize)> {
+    tags.iter().filter_map(|tag| haystack.find(tag).map(|at| (at, at + tag.len()))).min_by_key(|(at, _)| *at)
+}
+
+/// Length of the longest suffix of `text` that could be the start of one of
+/// the tags, so a tag split across deltas is never emitted half-way.
+fn partial_tag_suffix(text: &str, tags: &[&str; 2]) -> usize {
+    tags.iter()
+        .flat_map(|tag| (1..tag.len()).map(move |len| (tag, len)))
+        .filter(|(tag, len)| text.ends_with(&tag[..*len]))
+        .map(|(_, len)| len)
+        .max()
+        .unwrap_or(0)
+}
+
+/// Removes inline thinking markup from a complete (non-streamed) answer.
+fn strip_thinking_markup(content: &str) -> String {
+    let mut splitter = ThinkSplitter::default();
+    let (visible, _) = splitter.feed(content);
+    let (tail, _) = splitter.flush();
+    format!("{visible}{tail}").trim().to_string()
 }
 
 /// One streamed tool-call delta. The id and name arrive once, the arguments
@@ -846,6 +941,7 @@ pub async fn complete_stream_at(
     let mut timings: Option<Timings> = None;
     let mut buffer = String::new();
     let mut stream = response.bytes_stream();
+    let mut think_splitter = ThinkSplitter::default();
     let mut done = false;
     let mut stopped = false;
     while !done {
@@ -876,7 +972,7 @@ pub async fn complete_stream_at(
                 done = true;
                 break;
             }
-            if let Ok(parsed) = serde_json::from_str::<StreamChunk>(data) {
+            if let Some(parsed) = parse_stream_chunk(data) {
                 if parsed.usage.is_some() {
                     usage = parsed.usage;
                 }
@@ -890,8 +986,21 @@ pub async fn complete_stream_at(
                         reasoning.push_str(&text);
                     }
                     if let Some(text) = delta.content.filter(|text| !text.is_empty()) {
-                        on_delta(&text);
-                        full.push_str(&text);
+                        // Some providers embed reasoning as <think> markup in
+                        // content; route it to the reasoning channel.
+                        let (visible, inline_reasoning) = if endpoint.remote {
+                            think_splitter.feed(&text)
+                        } else {
+                            (text, String::new())
+                        };
+                        if !inline_reasoning.is_empty() {
+                            on_reasoning(&inline_reasoning);
+                            reasoning.push_str(&inline_reasoning);
+                        }
+                        if !visible.is_empty() {
+                            on_delta(&visible);
+                            full.push_str(&visible);
+                        }
                     }
                 }
             }
@@ -899,6 +1008,17 @@ pub async fn complete_stream_at(
     }
 
     drop(stream);
+    if endpoint.remote {
+        let (visible, tail_reasoning) = think_splitter.flush();
+        if !tail_reasoning.is_empty() {
+            on_reasoning(&tail_reasoning);
+            reasoning.push_str(&tail_reasoning);
+        }
+        if !visible.is_empty() {
+            on_delta(&visible);
+            full.push_str(&visible);
+        }
+    }
     if full.trim().is_empty() && !allow_empty && !stopped {
         return Err(AppError::ServerRejected(
             "the model returned an empty answer".to_string(),
@@ -1049,6 +1169,7 @@ pub async fn complete_stream_with_tools_at(
         std::collections::BTreeMap::new();
     let mut buffer = String::new();
     let mut stream = response.bytes_stream();
+    let mut think_splitter = ThinkSplitter::default();
     let mut done = false;
     let mut stopped = false;
 
@@ -1078,7 +1199,7 @@ pub async fn complete_stream_with_tools_at(
                 done = true;
                 break;
             }
-            let Ok(parsed) = serde_json::from_str::<StreamChunk>(data) else {
+            let Some(parsed) = parse_stream_chunk(data) else {
                 continue;
             };
             if parsed.usage.is_some() {
@@ -1096,8 +1217,19 @@ pub async fn complete_stream_with_tools_at(
                 reasoning.push_str(&text);
             }
             if let Some(text) = delta.content.filter(|text| !text.is_empty()) {
-                on_delta(&text);
-                full.push_str(&text);
+                let (visible, inline_reasoning) = if endpoint.remote {
+                    think_splitter.feed(&text)
+                } else {
+                    (text, String::new())
+                };
+                if !inline_reasoning.is_empty() {
+                    on_reasoning(&inline_reasoning);
+                    reasoning.push_str(&inline_reasoning);
+                }
+                if !visible.is_empty() {
+                    on_delta(&visible);
+                    full.push_str(&visible);
+                }
             }
 
             for (position, partial) in delta.tool_calls.into_iter().enumerate() {
@@ -1123,6 +1255,17 @@ pub async fn complete_stream_with_tools_at(
     }
 
     drop(stream);
+    if endpoint.remote {
+        let (visible, tail_reasoning) = think_splitter.flush();
+        if !tail_reasoning.is_empty() {
+            on_reasoning(&tail_reasoning);
+            reasoning.push_str(&tail_reasoning);
+        }
+        if !visible.is_empty() {
+            on_delta(&visible);
+            full.push_str(&visible);
+        }
+    }
     if full.trim().is_empty() && calls.is_empty() && !stopped {
         return Err(AppError::ServerRejected(
             "the model returned an empty answer".to_string(),
@@ -1255,5 +1398,37 @@ mod endpoint_tests {
         assert_eq!(timings.predicted_n, 10);
         assert_eq!(timings.prompt_n, 20);
         assert!(timings.predicted_ms >= 0.0);
+    }
+
+    #[test]
+    fn null_content_deltas_and_usage_only_chunks_parse() {
+        // While tool calls stream, content is null; the final usage chunk has
+        // no choices at all. Both shapes must parse (pinned regression).
+        let tool_chunk = parse_stream_chunk(
+            r#"{"choices":[{"delta":{"content":null,"tool_calls":[{"index":0,"id":"c1","function":{"name":"read_file","arguments":"{}"}}]}}]}"#,
+        )
+        .expect("tool-call chunk parses");
+        let delta = &tool_chunk.choices[0].delta;
+        assert_eq!(delta.content, None);
+        assert_eq!(delta.tool_calls.len(), 1);
+
+        let usage_chunk = parse_stream_chunk(
+            r#"{"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}"#,
+        )
+        .expect("usage chunk parses");
+        assert!(usage_chunk.choices.is_empty());
+        assert_eq!(usage_chunk.usage.map(|usage| usage.total_tokens), Some(5));
+    }
+
+    #[test]
+    fn inline_think_markup_is_split_across_deltas() {
+        let mut splitter = ThinkSplitter::default();
+        let (v1, r1) = splitter.feed("hello <thi");
+        let (v2, r2) = splitter.feed("nk>secret</think> world");
+        let (v3, r3) = splitter.flush();
+        assert_eq!(format!("{v1}{v2}{v3}"), "hello  world");
+        assert_eq!(format!("{r1}{r2}{r3}"), "secret");
+        assert_eq!(strip_thinking_markup("<think>hidden</think>answer"), "answer");
+        assert_eq!(strip_thinking_markup("plain answer"), "plain answer");
     }
 }

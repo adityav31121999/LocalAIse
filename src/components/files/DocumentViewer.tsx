@@ -32,6 +32,7 @@ export function DocumentViewer({ project, filePath, fileName, onClose }: Documen
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<string | null>(null);
   const [summarizing, setSummarizing] = useState(false);
+  const [extractingText, setExtractingText] = useState(false);
   const [saving, setSaving] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const [summaryError, setSummaryError] = useState<string | null>(null);
@@ -54,6 +55,9 @@ export function DocumentViewer({ project, filePath, fileName, onClose }: Documen
   // other text-based file stays in write mode only.
   const [mdView, setMdView] = useState<"write" | "preview">("write");
   const canSummarize = !loading && (isPDF ? Boolean(content || pdfBytes) : Boolean(content?.text?.trim()));
+  // PDFs load bytes-only for visual rendering; text (and therefore citing
+  // extracted passages) is opt-in via "Extract text".
+  const hasExtractedText = Boolean(content?.text?.trim());
 
   const handlePdfPageChange = useCallback(
     (page: number, totalPages: number) => {
@@ -189,6 +193,19 @@ export function DocumentViewer({ project, filePath, fileName, onClose }: Documen
   const pdfDecodeFailed = Boolean(pdfBytes) && pdfFile === null;
 
   /** Queue a citation for this document in the chat composer. */
+  const handleExtractText = async () => {
+    setExtractingText(true);
+    setError(null);
+    try {
+      const doc = await readDocument(project.id, filePath, true);
+      setContent(doc);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Text extraction failed");
+    } finally {
+      setExtractingText(false);
+    }
+  };
+
   const handleCiteInChat = () => {
     const location = isPDF && currentPage ? `, p. ${currentPage}` : "";
     const selection = window.getSelection()?.toString().trim();
@@ -336,12 +353,28 @@ export function DocumentViewer({ project, filePath, fileName, onClose }: Documen
             type="button"
             className="btn btn--subtle btn--sm"
             onClick={handleCiteInChat}
-            disabled={isPDF ? (!content && !pdfBytes) : !content}
-            title={isPDF && !content && !pdfBytes ? "Load document first to cite" : "Insert a citation for this document into the chat composer"}
+            disabled={isPDF ? !(content?.text?.trim() || summary) : !content}
+            title={
+              isPDF && !content?.text?.trim() && !summary
+                ? "Extract text first to cite this PDF"
+                : "Insert a citation for this document into the chat composer"
+            }
           >
             <QuoteIcon size={13} />
             <span>Cite in Chat</span>
           </button>
+
+          {isPDF && !hasExtractedText && (
+            <button
+              type="button"
+              className="btn btn--subtle btn--sm"
+              onClick={() => void handleExtractText()}
+              disabled={extractingText || loading}
+              title="Parse the PDF text on this machine (not done automatically)"
+            >
+              <span>{extractingText ? "Extracting…" : "Extract text"}</span>
+            </button>
+          )}
 
           <button
             type="button"

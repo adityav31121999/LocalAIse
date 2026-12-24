@@ -2,6 +2,7 @@ import { useState } from "react";
 
 export function PersonalFolderPicker({ onFinish, onBack }: { onFinish: () => void; onBack: () => void }) {
   const [folderPath, setFolderPath] = useState("~/Documents/localAIse-Personal");
+  const cloudSynced = /(onedrive|dropbox|google drive|icloud)/i.test(folderPath);
 
   return (
     <div style={{ maxWidth: "540px", margin: "40px auto", padding: "24px" }}>
@@ -23,6 +24,12 @@ export function PersonalFolderPicker({ onFinish, onBack }: { onFinish: () => voi
         <p className="muted" style={{ fontSize: "12px", marginTop: "6px" }}>
           Can be edited later in Settings.
         </p>
+        {cloudSynced && (
+          <p style={{ fontSize: "12px", marginTop: "6px", color: "#b45309" }}>
+            This folder looks cloud-synced (OneDrive/Dropbox/Google Drive/iCloud). Syncing the
+            planner database can corrupt it — consider a local folder instead.
+          </p>
+        )}
       </div>
 
       <div style={{ display: "flex", justifyContent: "space-between" }}>
